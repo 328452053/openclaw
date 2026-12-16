@@ -307,6 +307,11 @@ Failed, timed-out, aborted, expired, or disposed cells discard their writes. If
 persistence fails, the cell stays completed with a warning; check the transcript
 before relying on the write.
 
+Each person in the session has a separate store. Cells in the session owner's
+turns see only the owner's values, and cells in an invited participant's turns
+see only that participant's values, so the same key can hold different values
+for different people. The 1 MiB total applies to each person separately.
+
 Values live in the session transcript. Forks and branches see only writes on
 their own path, and compaction keeps them. Stored values do not enter model
 context. Network-derived values keep their untrusted-content wrapper when

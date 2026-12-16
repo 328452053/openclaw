@@ -459,9 +459,9 @@ Participant turns use Code Mode only when the agent's
 [Code Mode executor](/tools/code-mode/executors) is QuickJS and available;
 under `node`, they run without Code Mode. Each tool call from a QuickJS cell is
 checked like a direct call. `catalog.search` needs `tool_search`, `API.read`
-needs `tool_describe`, and `skills.list` needs `skills_search`. `store` and
-`load` return a refusal, and a participant's `wait` cannot resume another
-turn's cell. The **Remote access** page names agents whose guests would run
+needs `tool_describe`, and `skills.list` needs `skills_search`. A participant's `store` and
+`load` use only that participant's own values in the session, and a
+participant's `wait` cannot resume another turn's cell. The **Remote access** page names agents whose guests would run
 without Code Mode, and administrators can switch them to QuickJS there.
 
 ### Project grants
