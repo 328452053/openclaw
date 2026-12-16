@@ -231,7 +231,7 @@ public final class ChatModelPickerStore {
         provider?.trimmedNonEmpty?.lowercased()
     }
 
-    private static func effectiveProvider(_ choice: OpenClawChatModelChoice) -> String {
+    static func effectiveProvider(_ choice: OpenClawChatModelChoice) -> String {
         let metadataProvider = self.normalizedProvider(choice.provider)
         if metadataProvider != "other" {
             return metadataProvider
@@ -265,6 +265,9 @@ public final class ChatModelPickerStore {
         case "google", "google-gemini-cli": "Google"
         case "minimax", "minimax-portal": "MiniMax"
         case "openai": "OpenAI"
+        #if os(iOS)
+        case "vercel-ai-gateway": "Vercel AI Gateway"
+        #endif
         case "xai": "xAI"
         case "other": String(localized: "Other")
         default:

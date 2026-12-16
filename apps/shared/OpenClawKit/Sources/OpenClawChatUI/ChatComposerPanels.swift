@@ -168,7 +168,6 @@ struct ChatComposerPanelHost: ViewModifier {
                         // A model whose credentials block send opens on sign-in from the chip as well.
                         opensAccounts: self.controller.opensAccounts ||
                             self.viewModel.composerModelAvailabilityMessage != nil,
-                        onPick: { self.controller.dismiss() },
                         onClose: { self.controller.dismiss() })
                         .openClawSheetHeaderEdge()
                         // A tap outside or a swipe sets the binding only once the sheet is gone.
@@ -255,7 +254,7 @@ struct ChatComposerPanelButton<Label: View>: View {
         .buttonStyle(.plain)
         .accessibilityFocused(self.$hasVoiceOverFocus)
         .onChange(of: self.panels?.effortChipFocusRequest) { _, _ in
-            if self.panel == .effort { self.hasVoiceOverFocus = true }
+            if self.panel == .model { self.hasVoiceOverFocus = true }
         }
     }
 }

@@ -6,7 +6,14 @@ import UIKit
 /// provider without a shipped mark gets a neutral glyph, never a made-up logo.
 struct ChatProviderMark: View {
     let providerID: String
-    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 20
+    @ScaledMetric private var size: CGFloat
+    private let picker: Bool
+
+    init(providerID: String, size: CGFloat = 20, picker: Bool = false) {
+        self.providerID = providerID
+        self._size = ScaledMetric(wrappedValue: size, relativeTo: .body)
+        self.picker = picker
+    }
 
     var body: some View {
         Group {
@@ -15,7 +22,8 @@ struct ChatProviderMark: View {
                     .renderingMode(.template)
                     .resizable()
                     .scaledToFit()
-                    .foregroundStyle(ChatProviderMarks.tint(for: self.providerID) ?? Color.primary)
+                    .foregroundStyle(self.picker && asset == "ProviderIcon-codex" ? Color
+                        .primary : (ChatProviderMarks.tint(for: self.providerID) ?? Color.primary))
             } else {
                 Image(systemName: "cube")
                     .resizable()
