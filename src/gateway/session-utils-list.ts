@@ -868,20 +868,20 @@ export async function listProjectedSessions(params: {
   const search = opts.search?.trim();
   const pageOnly =
     Boolean(search) && !params.acceptsSerializedJson && sessionToolListPages.has(opts);
-  const metadataOnly =
+  const archiveTitles =
+    Boolean(search) &&
+    projection.largeConfigInvalidation &&
+    opts.archived === true &&
+    opts.searchTitlesOnly === true &&
     opts.hasBoard === undefined &&
-    (!search ||
-      (projection.largeConfigInvalidation &&
-        opts.archived === true &&
-        opts.searchTitlesOnly === true &&
-        !opts.boardFace));
+    !opts.boardFace;
+  const metadataOnly = archiveTitles || (!search && opts.hasBoard === undefined);
   const selectionPreparation = {
     metadataOnly,
     includeCatalog: true,
-    settleDirty: Boolean(search && metadataOnly),
     scope:
       metadataOnly &&
-      opts.rowMode === "sidebar" &&
+      (opts.rowMode === "sidebar" || archiveTitles) &&
       (opts.agentId || opts.configuredAgentsOnly) &&
       !opts.includeOwnerSessionCounts &&
       !opts.activeOnly &&
@@ -954,8 +954,7 @@ export async function listProjectedSessions(params: {
                   ? filters.profileIndex?.activityFacetRevision
                   : undefined,
                 prepared.readPartitions !== undefined &&
-                  (!opts.search ||
-                    (selectionPreparation.settleDirty && projection.largeConfigInvalidation)),
+                  (!opts.search || (archiveTitles && projection.largeConfigInvalidation)),
               )
             : select();
         return {

@@ -422,8 +422,11 @@ export async function createSessionRowProjection(params: records.ProjectionOptio
       if (!presentationOnly && (!catalogOnly || !params.getModelCatalog)) {
         archive.invalidateRows(
           change,
-          typeof change.scope === "string" ? rows.values() : matching(change.scope),
-          largeConfigInvalidation,
+          largeConfigInvalidation && change.scope === "config"
+            ? "config-cohort"
+            : typeof change.scope === "string"
+              ? rows.values()
+              : matching(change.scope),
         );
       }
     } else if (!change.factsInvalidated && (change.scope === "automation" || presentationOnly)) {

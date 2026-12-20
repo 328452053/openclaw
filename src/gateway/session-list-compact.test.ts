@@ -282,7 +282,23 @@ it("rechecks membership and order for a narrow archive query after the projectio
     });
     await projection.ensureMaterialized();
     const second = targets[1]!;
-    expect(await list(1)).toMatchObject({ totalCount: 2, sessions: [{ key: second.sessionKey }] });
+    const unrelated = "agent:main:outside-0";
+    const reads: string[] = [];
+    watchRowFacts((database) => (input) => {
+      reads.push(...input.sessionKeys);
+      return database.readRowFacts(input);
+    });
+    await projection.withSelectionPreparation(async () => {
+      sessionChanges.emit({ agentId: "main", sessionKey: unrelated, factsInvalidated: true });
+      expect(projection.dirtyRowCount).toBeGreaterThan(0);
+      expect(await list(1)).toMatchObject({
+        totalCount: 2,
+        sessions: [{ key: second.sessionKey }],
+      });
+      expect(reads).not.toContain(unrelated);
+    });
+    await projection.ensureMaterialized();
+    expect(reads).toContain(unrelated);
     removeSessionMember(second, viewer);
     expect(await list(1)).toMatchObject({ totalCount: 1, sessions: [] });
     addSessionMember(second, { identityId: viewer, addedBy: owner });
@@ -297,6 +313,39 @@ it("rechecks membership and order for a narrow archive query after the projectio
     expect(projection.dirtyRowCount).toBe(0);
   });
 });
+
+it.each(["ordinary list", "catalog publication"])(
+  "keeps a config refresh metadata-only across an intervening %s",
+  async (intervening) => {
+    await withOpenClawTestState({ scenario: "minimal" }, async () => {
+      seedUnrelatedArchives(513, "intervening");
+      using projection = await createTestProjection({ cfg: {}, modelCatalog: [] });
+      await projection.ensureMaterialized();
+      const reads: string[] = [];
+      watchRowFacts((database) => (input) => {
+        reads.push(...input.sessionKeys);
+        return database.readRowFacts(input);
+      });
+      await projection.withSelectionPreparation(async () => {
+        sessionChanges.emit({ all: true, scope: "config" });
+        if (intervening === "ordinary list") {
+          const active = await listProjectedSessions({ projection, opts: { archived: false } });
+          expect(active.sessions).toEqual([]);
+        } else {
+          sessionChanges.emit({ all: true, scope: "catalog" });
+        }
+        const result = await listProjectedSessions({
+          projection,
+          opts: { archived: true, searchTitlesOnly: true, search: "absent", limit: 3 },
+        });
+        expect(result.totalCount).toBe(0);
+      });
+      await projection.ensureMaterialized();
+      expect(projection.dirtyRowCount).toBe(0);
+      expect(reads).toHaveLength(0);
+    });
+  },
+);
 
 it.each([200, 511, 512, 513])(
   "uses the one-batch path or large-invalidation path for %i affected rows",

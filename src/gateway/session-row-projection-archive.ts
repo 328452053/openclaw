@@ -166,28 +166,11 @@ export function createSessionRowProjectionArchive(params: {
     },
     invalidateRows(
       change: Extract<SessionRowChange, { all: true }> & { runtimeOwnershipChanged?: true },
-      candidates: Iterable<records.Row>,
-      retainConfigFacts = false,
+      candidates: Iterable<records.Row> | "config-cohort",
     ) {
       const catalogOnly = change.scope === "catalog" && !change.factsInvalidated;
-      for (const row of candidates) {
-        if (
-          retainConfigFacts &&
-          change.scope === "config" &&
-          !change.factsInvalidated &&
-          row.storedEntry &&
-          !records.hasPendingSessionRowMetadata(row) &&
-          !params.dirty.has(records.identity(row)) &&
-          !resolveSessionPinnedHarnessId(row.storedEntry)
-        ) {
-          const current =
-            row.entry?.archivedAt !== undefined && row.materialized ? demote(row) : row;
-          current.databaseFactsRevision++;
-          current.entryAcquisitionPending = "config";
-          params.dirty.add(records.identity(current));
-          continue;
-        }
-        if (row.entryAcquisitionPending === "config") {
+      function invalidate(row: records.Row) {
+        if (!catalogOnly && row.entryAcquisitionPending === "config") {
           row.entryAcquisitionPending = true;
         }
         if (change.factsInvalidated) {
@@ -227,9 +210,31 @@ export function createSessionRowProjectionArchive(params: {
           ) {
             params.dirty.add(records.identity(current));
           }
-          continue;
+          return;
         }
         params.dirty.add(records.identity(row));
+      }
+      if (candidates === "config-cohort") {
+        params.rows.forEach((row, id) => {
+          if (
+            !row.storedEntry ||
+            records.hasPendingSessionRowMetadata(row) ||
+            params.dirty.has(id) ||
+            resolveSessionPinnedHarnessId(row.storedEntry)
+          ) {
+            invalidate(row);
+            return;
+          }
+          const current =
+            row.entry?.archivedAt !== undefined && row.materialized ? demote(row) : row;
+          current.databaseFactsRevision++;
+          current.entryAcquisitionPending = "config";
+          params.dirty.add(id);
+        });
+      } else {
+        for (const row of candidates) {
+          invalidate(row);
+        }
       }
     },
     setPageSize: (size: number) => {
