@@ -11,6 +11,7 @@ import { resolveOpenClawStateSqlitePath } from "../state/openclaw-state-db.paths
 import type { OpenClawStateReadResult } from "../state/openclaw-state-read.types.js";
 import type { captureOpenClawStateReadWorkerContext } from "../state/openclaw-state-worker-context.js";
 import {
+  hasPendingSessionRowMetadata,
   identity,
   type RetainedSessionRowDatabaseFacts,
   type Row,
@@ -21,11 +22,13 @@ export function prepareSessionRowSharedFacts({
   facts,
   env,
   shared,
+  reusePreparedArchiveAcp,
 }: {
   rows: readonly Row[];
   facts: ReadonlyMap<string, RetainedSessionRowDatabaseFacts>;
   env: NodeJS.ProcessEnv;
   shared: ReturnType<typeof captureOpenClawStateReadWorkerContext>;
+  reusePreparedArchiveAcp?: boolean;
 }) {
   const databasePath = resolveOpenClawStateSqlitePath(env);
   const sharedRows = rows.flatMap((row) => {
@@ -51,6 +54,15 @@ export function prepareSessionRowSharedFacts({
         hasSameSessionRowFactsOwner(retained.entry, prepared.entry)
       ) {
         prepared.acpMeta = retained.acpMeta;
+      } else if (
+        reusePreparedArchiveAcp &&
+        !retained &&
+        row.storedEntry?.archivedAt !== undefined &&
+        row.preparedAcpMeta !== undefined &&
+        !hasPendingSessionRowMetadata(row) &&
+        hasSameSessionRowFactsOwner(row.storedEntry, prepared.entry)
+      ) {
+        prepared.acpMeta = row.preparedAcpMeta;
       }
     }
     if (!prepared.entry?.worktree) {

@@ -55,6 +55,8 @@ export function createSessionRowRefresh(
       ) => boolean;
     };
     metadataReady: () => boolean;
+    largeConfigInvalidation: () => boolean;
+    refreshIndependent: (row: records.Row) => boolean;
   },
 ) {
   const materializer = createSessionRowMaterializer({
@@ -269,6 +271,7 @@ export function createSessionRowRefresh(
         cfg: owner.state().cfg,
         env: owner.env,
         transcript: options.materialize !== false,
+        reusePreparedArchiveAcp: owner.largeConfigInvalidation(),
       },
       {
         refreshPending: options.materialize === false ? () => false : materializer.refreshPending,
@@ -326,12 +329,39 @@ export function createSessionRowRefresh(
       }
     }
   }
+  function reconcileConfigMetadata(id: string) {
+    const row = owner.rows.get(id);
+    if (
+      row?.entryAcquisitionPending !== "config" ||
+      !row.storedEntry ||
+      row.sharingEntry !== row.storedEntry ||
+      row.unresolvedDatabaseFacts
+    ) {
+      return false;
+    }
+    const current = owner.refreshIndependent(row) ? row : owner.acquireEntry(row, row.storedEntry);
+    if (
+      current &&
+      !current.materialized &&
+      (isCold(current)
+        ? current.preparedAcpMeta !== undefined &&
+          current.preparedRuntimeOwnership !== undefined &&
+          current.hasBoard !== undefined
+        : records.isPreparedSessionRowDatabaseFacts(current.retainedDatabaseFacts))
+    ) {
+      owner.dirty.delete(id);
+    }
+    return true;
+  }
   function selectionNeedsPreparation(
     options: SessionRowSelectionPreparationOptions = {},
     exactRows?: readonly (records.Row | undefined)[],
   ) {
     const metadataOnly = options.metadataOnly === true;
     const includeCatalog = !metadataOnly || options.includeCatalog === true;
+    if (options.settleDirty) {
+      return needsMaterialization();
+    }
     const state = owner.state();
     if (state.disposed) {
       return false;
@@ -415,9 +445,11 @@ export function createSessionRowRefresh(
     const exactIds = exactRows?.flatMap((row) => (row ? [records.identity(row)] : []));
     const candidateIds = keys ? () => logicalIds(keys) : exactIds && (() => exactIds);
     const mode = metadataOnly ? (includeCatalog ? "metadata-catalog" : "metadata") : "full";
-    const preparationKey = options.scope
-      ? JSON.stringify([mode, options.scope.agentId, options.scope.configuredAgentsOnly])
-      : mode;
+    const preparationKey = options.settleDirty
+      ? "settled"
+      : options.scope
+        ? JSON.stringify([mode, options.scope.agentId, options.scope.configuredAgentsOnly])
+        : mode;
     const selectionPending = !candidateIds && selectionPreparations.get(preparationKey);
     if (selectionPending) {
       return selectionPending;
@@ -429,6 +461,14 @@ export function createSessionRowRefresh(
         const held = new Set<Promise<void>>();
         let candidates: Iterator<string> | undefined;
         while (!owner.state().disposed) {
+          if (options.settleDirty) {
+            await prepareDirtyBatch(true);
+            if (!needsMaterialization()) {
+              break;
+            }
+            await yieldSessionListWork();
+            continue;
+          }
           for (
             let pending = owner.prepareRegistryFacts();
             pending;
@@ -517,6 +557,9 @@ export function createSessionRowRefresh(
     ) {
       await pending.promise;
     }
+    await prepareDirtyBatch(false);
+  }
+  async function prepareDirtyBatch(foreground: boolean) {
     for (
       let pending = owner.prepareRegistryFacts();
       pending;
@@ -546,7 +589,7 @@ export function createSessionRowRefresh(
       await pending;
     }
     if (
-      exactPreparations > 0 ||
+      (!foreground && exactPreparations > 0) ||
       owner.state().topologyDirty ||
       owner.membership.needsPreparation ||
       owner.placementFacts.needsPreparation
@@ -555,33 +598,53 @@ export function createSessionRowRefresh(
     }
     const selected = new Set<string>();
     const held = new Set<Promise<void>>();
+    const reconcile = owner.largeConfigInvalidation();
+    if (reconcile) {
+      owner.prepare();
+    }
+    let inspected = 0;
     for (const id of owner.dirty) {
-      const exact = exactReads.get(id);
-      if (exact && !owner.rows.get(id)?.pendingDatabaseFacts) {
-        held.add(exact.completion.promise);
+      if (reconcile) {
+        if (++inspected > MAX_SESSION_ROW_FACTS_KEYS) {
+          break;
+        }
+        if (reconcileConfigMetadata(id) && !owner.dirty.has(id)) {
+          continue;
+        }
+      }
+      const pending = bulkReads.get(id) ?? exactReads.get(id)?.completion.promise;
+      if (pending && !owner.rows.get(id)?.pendingDatabaseFacts) {
+        held.add(pending);
       } else if (selected.add(id).size === MAX_SESSION_ROW_FACTS_KEYS) {
         break;
       }
     }
-    await readSelectionBatch(selected);
-    if (selected.size === 0) {
-      await Promise.allSettled(held);
-      await yieldSessionListWork();
+    if (selected.size) {
+      await readSelectionBatch(selected);
+    } else if (held.size) {
+      if (foreground) {
+        await Promise.all(held);
+      } else {
+        await Promise.allSettled(held);
+      }
+    } else if (!reconcile) {
+      owner.prepare();
     }
   }
+  function needsMaterialization() {
+    const state = owner.state();
+    return (
+      !state.disposed &&
+      (state.topologyDirty ||
+        owner.catalog.needsInitialRead ||
+        owner.dirty.size > 0 ||
+        owner.membership.needsPreparation ||
+        owner.placementFacts.needsPreparation ||
+        !owner.metadataReady())
+    );
+  }
   return {
-    needsMaterialization(this: void) {
-      const state = owner.state();
-      return (
-        !state.disposed &&
-        (state.topologyDirty ||
-          owner.catalog.needsInitialRead ||
-          owner.dirty.size > 0 ||
-          owner.membership.needsPreparation ||
-          owner.placementFacts.needsPreparation ||
-          !owner.metadataReady())
-      );
-    },
+    needsMaterialization,
     refresh: materializer.refresh,
     refreshBatch(this: void) {
       return (refreshing ??= refreshBatch().finally(() => {

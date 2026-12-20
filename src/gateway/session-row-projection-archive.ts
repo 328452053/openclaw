@@ -167,9 +167,29 @@ export function createSessionRowProjectionArchive(params: {
     invalidateRows(
       change: Extract<SessionRowChange, { all: true }> & { runtimeOwnershipChanged?: true },
       candidates: Iterable<records.Row>,
+      retainConfigFacts = false,
     ) {
       const catalogOnly = change.scope === "catalog" && !change.factsInvalidated;
       for (const row of candidates) {
+        if (
+          retainConfigFacts &&
+          change.scope === "config" &&
+          !change.factsInvalidated &&
+          row.storedEntry &&
+          !records.hasPendingSessionRowMetadata(row) &&
+          !params.dirty.has(records.identity(row)) &&
+          !resolveSessionPinnedHarnessId(row.storedEntry)
+        ) {
+          const current =
+            row.entry?.archivedAt !== undefined && row.materialized ? demote(row) : row;
+          current.databaseFactsRevision++;
+          current.entryAcquisitionPending = "config";
+          params.dirty.add(records.identity(current));
+          continue;
+        }
+        if (row.entryAcquisitionPending === "config") {
+          row.entryAcquisitionPending = true;
+        }
         if (change.factsInvalidated) {
           params.invalidateFacts(row);
         }

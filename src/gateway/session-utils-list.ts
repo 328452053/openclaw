@@ -868,10 +868,17 @@ export async function listProjectedSessions(params: {
   const search = opts.search?.trim();
   const pageOnly =
     Boolean(search) && !params.acceptsSerializedJson && sessionToolListPages.has(opts);
-  const metadataOnly = !search && opts.hasBoard === undefined;
+  const metadataOnly =
+    opts.hasBoard === undefined &&
+    (!search ||
+      (projection.largeConfigInvalidation &&
+        opts.archived === true &&
+        opts.searchTitlesOnly === true &&
+        !opts.boardFace));
   const selectionPreparation = {
     metadataOnly,
     includeCatalog: true,
+    settleDirty: Boolean(search && metadataOnly),
     scope:
       metadataOnly &&
       opts.rowMode === "sidebar" &&
@@ -946,7 +953,9 @@ export async function listProjectedSessions(params: {
                 opts.involvingProfileId && hasStableActivityFacets(filters)
                   ? filters.profileIndex?.activityFacetRevision
                   : undefined,
-                prepared.readPartitions !== undefined,
+                prepared.readPartitions !== undefined &&
+                  (!opts.search ||
+                    (selectionPreparation.settleDirty && projection.largeConfigInvalidation)),
               )
             : select();
         return {

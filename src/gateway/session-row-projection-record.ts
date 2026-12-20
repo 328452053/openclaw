@@ -91,7 +91,7 @@ export type Row = Pick<GatewaySessionRow, "hasMessages"> & {
   agentId: string;
   storeTarget: SessionStoreTarget;
   storedEntry?: SessionEntry;
-  entryAcquisitionPending?: true;
+  entryAcquisitionPending?: true | "config";
   pendingDatabaseFacts?: PreparedSessionRowDatabaseFacts;
   retainedDatabaseFacts?: RetainedSessionRowDatabaseFacts;
   missingWorktree?: SessionWorktreeObservation;
@@ -652,7 +652,7 @@ export function readSessionRowLineage(
     row.entry &&
     row.entry.parentSessionKey === projected.parentSessionKey &&
     row.entry.spawnedBy === projected.spawnedBy &&
-    ((!row.entryAcquisitionPending && row.storedEntry === storedEntry) ||
+    ((row.entryAcquisitionPending !== true && row.storedEntry === storedEntry) ||
       (Object.is(row.entry.updatedAt, projected.updatedAt) &&
         row.entry.label === projected.label &&
         isDeepStrictEqual(row.entry, projected)))
@@ -673,6 +673,23 @@ export function readSessionRowLineage(
         ? previous
         : selection,
   };
+}
+
+export function refreshIndependentSessionRow(row: Row, context: SessionListRowContext) {
+  if (
+    row.entryAcquisitionPending !== "config" ||
+    !row.entry ||
+    row.entry !== row.storedEntry ||
+    row.entry.parentSessionKey ||
+    row.entry.spawnedBy ||
+    row.parents.size ||
+    context.subagentRunsByChildSessionKey.has(row.key) ||
+    resolveSessionParentSessionKey(row.key)
+  ) {
+    return false;
+  }
+  row.entryAcquisitionPending = undefined;
+  return true;
 }
 
 export function acquireSessionRowEntry(params: {
@@ -700,7 +717,8 @@ export function acquireSessionRowEntry(params: {
     reparented ||
     storedEntry.parentSessionKey !== row.storedEntry?.parentSessionKey ||
     storedEntry.spawnedBy !== row.storedEntry?.spawnedBy;
-  if (!changed && row.sharingEntry === row.storedEntry && !row.entryAcquisitionPending) {
+  if (!changed && row.sharingEntry === row.storedEntry && row.entryAcquisitionPending !== true) {
+    row.entryAcquisitionPending = undefined;
     if (params.rows.get(identity(row)) !== row) {
       put(row);
     }
