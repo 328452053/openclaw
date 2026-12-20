@@ -13,6 +13,7 @@ import { SESSION_TOTAL_TOKENS_VERSION } from "../config/sessions/types.js";
 import { sessionChanges } from "../sessions/session-row-changes.js";
 import { AsyncWorkScope } from "../shared/async-work-scope.js";
 import { sessionToolListPages } from "../shared/session-tool-list-page.js";
+import * as stateReads from "../state/openclaw-state-db-readonly.js";
 import { prepareUserProfileCatalog } from "../state/user-profile-list.js";
 import { ensureProfileForEmail } from "../state/user-profiles.js";
 import { withOpenClawTestState } from "../test-utils/openclaw-test-state.js";
@@ -94,7 +95,8 @@ it("reads only the visible archive title page after a config refresh", async () 
     const restricted = roleClient("none", "archive-restricted");
     const owner = ensureProfileForEmail("owner@example.test").id;
     const participant = ensureProfileForEmail("participant@example.test").id;
-    using _ = { [Symbol.dispose]: (await prepareUserProfileCatalog()).release };
+    using cleanup = new DisposableStack();
+    cleanup.defer((await prepareUserProfileCatalog()).release);
     prepareGatewayRecipientProfile(client);
     prepareGatewayRecipientProfile(restricted);
     const keys = Array.from({ length: 8 }, (_, index) => {
@@ -116,7 +118,7 @@ it("reads only the visible archive title page after a config refresh", async () 
       );
       return sessionKey;
     });
-    using foreground = holdForeground();
+    cleanup.use(holdForeground());
     using projection = await createTestProjection({ cfg, modelCatalog: [] });
     await projection.ensureMaterialized();
     const context = bindSessionRowProjection(requestContext(cfg), () => projection);
@@ -168,6 +170,8 @@ it("reads only the visible archive title page after a config refresh", async () 
       owners: [],
     });
     expect(reads).toEqual([]);
+    const filter = vi.spyOn(listFilters, "filterSessionEntries");
+    const shared = vi.spyOn(stateReads, "executeExistingOpenClawStateRead");
     const second = await listSessions({ context, client, request: { ...request, offset: 3 } });
     expect(second).toMatchObject({
       totalCount: 6,
@@ -178,6 +182,10 @@ it("reads only the visible archive title page after a config refresh", async () 
     });
     expect(second.sessions.map((row) => row.key)).toEqual(keys.slice(4, 7));
     expect(reads.toSorted()).toEqual(keys.slice(4, 7));
+    expect.soft(filter).not.toHaveBeenCalled();
+    expect(
+      shared.mock.calls.filter(([, command]) => command.type === "sessionRows.sharedFacts"),
+    ).toHaveLength(0);
     await projection.ensureMaterialized();
     expect(projection.dirtyRowCount).toBe(0);
   });
@@ -189,7 +197,8 @@ it("rechecks archive visibility and cancellation after a title page read", async
     let current = cfg;
     const client = roleClient("view", "archive-reader");
     const owner = ensureProfileForEmail("owner@example.test").id;
-    using _ = { [Symbol.dispose]: (await prepareUserProfileCatalog()).release };
+    using cleanup = new DisposableStack();
+    cleanup.defer((await prepareUserProfileCatalog()).release);
     prepareGatewayRecipientProfile(client);
     const key = "agent:main:review";
     replaceSessionEntrySync(
@@ -203,7 +212,7 @@ it("rechecks archive visibility and cancellation after a title page read", async
         createdActor: { type: "human", source: "profile", id: owner },
       },
     );
-    using foreground = holdForeground();
+    cleanup.use(holdForeground());
     using projection = await createTestProjection({
       cfg,
       getConfig: () => current,

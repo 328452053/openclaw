@@ -33,9 +33,13 @@ export async function measureArchiveTitleGateway(params: {
   };
   work.subscribe(observe);
   const snapshot = () => {
-    if (!params.verify) work.subscribe(observe);
+    if (!params.verify) {
+      work.subscribe(observe);
+    }
     sample.publish(undefined);
-    if (!params.verify) work.unsubscribe(observe);
+    if (!params.verify) {
+      work.unsubscribe(observe);
+    }
     return { pending, dirty, reads: params.verify ? reads : undefined };
   };
   const settle = async () => {
@@ -62,7 +66,9 @@ export async function measureArchiveTitleGateway(params: {
     });
     assert(connected.ok, JSON.stringify(connected.error));
     await server.startupSettled;
-    if (!params.verify) work.unsubscribe(observe);
+    if (!params.verify) {
+      work.unsubscribe(observe);
+    }
     const ready = performance.now();
     let quiet = 0;
     while (quiet < 2) {
@@ -88,8 +94,12 @@ export async function measureArchiveTitleGateway(params: {
       const result = response.payload;
       assert(isRecord(result) && Array.isArray(result.sessions));
       assert.equal(result.count, result.sessions.length);
-      if (params.search === "investigation") assert.equal(result.count, 3);
-      if (params.search === "missingtitlezzz") assert.equal(result.count, 0);
+      if (params.search === "investigation") {
+        assert.equal(result.count, 3);
+      }
+      if (params.search === "missingtitlezzz") {
+        assert.equal(result.count, 0);
+      }
       return result;
     };
     for (const scenario of ["cold", "warm", "overlap"]) {
@@ -126,8 +136,9 @@ export async function measureArchiveTitleGateway(params: {
       const digest = createHash("sha256")
         .update(
           JSON.stringify([firstPage, nextPage, other?.result], (key, value: unknown) => {
-            if (["ts", "rowsRevision", "rowRevision", "runtimeMs", "snapshotAt"].includes(key))
+            if (["ts", "rowsRevision", "rowRevision", "runtimeMs", "snapshotAt"].includes(key)) {
               return undefined;
+            }
             return typeof value === "string"
               ? value.replaceAll(params.root, "<synthetic-state>")
               : value;

@@ -1065,6 +1065,7 @@ try {
     }
   >();
   const responses = values.mode === "verify" ? createHash("sha256") : undefined;
+  const archiveProjection = projection;
   const archiveSamples: Record<string, unknown>[] = [];
   const countReads = values.mode === "verify" && values["list-shape"] === "archive-title";
   let rowKeys = 0;
@@ -1186,15 +1187,15 @@ try {
       const returned = performance.now();
       used = process.threadCpuUsage(before);
       if (processStart) {
-        const dirty = projection.dirtyRowCount;
+        const dirty = archiveProjection.dirtyRowCount;
         const firstKeys = rowKeys;
         const second = await readList({ ...query, offset: result.nextOffset ?? 3 });
         const paged = performance.now();
-        const afterPage = projection.dirtyRowCount;
+        const afterPage = archiveProjection.dirtyRowCount;
         const pageKeys = rowKeys - firstKeys;
         do {
-          await projection.ensureMaterialized();
-        } while (projection.needsMaterialization);
+          await archiveProjection.ensureMaterialized();
+        } while (archiveProjection.needsMaterialization);
         const settled = performance.now();
         const cpu = process.cpuUsage(processStart);
         archiveSamples.push({
@@ -1208,7 +1209,7 @@ try {
           peakKiB: process.resourceUsage().maxRSS,
           dirty,
           afterPage,
-          finalDirty: projection.dirtyRowCount,
+          finalDirty: archiveProjection.dirtyRowCount,
           count: result.count,
           total: result.totalCount,
           next: second.count,
