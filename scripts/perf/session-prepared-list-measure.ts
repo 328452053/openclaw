@@ -29,6 +29,7 @@ import { generateTeamShapeStressFixture } from "./team-shape-stress-fixture.ts";
 const { values } = parseArgs({
   options: {
     "state-dir": { type: "string" },
+    "fixture-now": { type: "string" },
     sessions: { type: "string", default: "10800" },
     agents: { type: "string", default: "8" },
     iterations: { type: "string", default: "1200" },
@@ -164,7 +165,12 @@ const discoverySourceHash = values["search-discovery"]
       .update(readSource("src/agents/tools/sessions-search-tool.ts"))
       .digest("hex")
   : undefined;
-const anchor = Date.UTC(2026, 9, 25);
+const anchor = parseStrictIntegerOption({
+  raw: values["fixture-now"],
+  label: "--fixture-now",
+  min: 1,
+  fallback: Date.UTC(2026, 9, 25),
+});
 const siblingSessions = values["list-shape"] ? Math.floor(sessions / (agents * 2)) : 0;
 if (values["reuse-fixture"]) {
   const previous = JSON.parse(readFileSync(path.join(root, "result.json"), "utf8"));
@@ -209,6 +215,11 @@ const fixture = values["reuse-fixture"]
       sessions: sessions - siblingSessions * (agents - 1),
       transcriptMiB: 0,
     });
+assert.equal(
+  fixture.summary.now,
+  anchor,
+  "Use the same --fixture-now as the original synthetic fixture",
+);
 const archiveQuery =
   values["search-query"] === "searchwalkcommon" ? "investigation" : values["search-query"];
 const proxy = process.env.HTTPS_PROXY;
