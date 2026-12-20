@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { channel } from "node:diagnostics_channel";
 import fs, { readFileSync, writeFileSync } from "node:fs";
 import type { HeapProfiler, Profiler } from "node:inspector";
 import { Session } from "node:inspector/promises";
@@ -50,6 +51,7 @@ const { values } = parseArgs({
     "search-workload": { type: "boolean", default: false },
     "search-profile": { type: "boolean", default: false },
     "list-shape": { type: "string" },
+    "archive-gateway": { type: "boolean", default: false },
     "reuse-fixture": { type: "boolean", default: false },
     "acp-rows": { type: "boolean", default: false },
     "source-ref": { type: "string" },
@@ -94,6 +96,9 @@ if (values["source-ref"]) {
       "src/gateway/session-utils-row.ts",
       "src/gateway/worker-environments/placement-session-runtime.ts",
       "src/gateway/session-row-model-facts.ts",
+      "src/gateway/session-row-projection-archive.ts",
+      "src/gateway/session-row-projection-context.ts",
+      "src/gateway/session-row-projection-record.ts",
       "src/gateway/session-row-projection-materialize.ts",
       "src/gateway/session-row-projection-refresh.ts",
       "src/gateway/session-utils-list.ts",
@@ -138,7 +143,7 @@ const sessions = integer("sessions", values["list-shape"] ? 200 : 100);
 const agents = integer("agents", 4);
 const iterations = integer("iterations");
 const rpcInterval = values["rpc-per-minute"] ? 60_000 / integer("rpc-per-minute") : 0;
-const warmup = integer("warmup");
+const warmup = integer("warmup", 0);
 const updatesPerList = integer("updates-per-list", 0);
 const activeRuns = integer("active-runs", 0);
 const archivedSessions =
@@ -204,7 +209,31 @@ const fixture = values["reuse-fixture"]
       sessions: sessions - siblingSessions * (agents - 1),
       transcriptMiB: 0,
     });
+const archiveQuery =
+  values["search-query"] === "searchwalkcommon" ? "investigation" : values["search-query"];
+const proxy = process.env.HTTPS_PROXY;
 process.env = { ...fixture.env };
+if (values["archive-gateway"]) {
+  assert(values["reuse-fixture"] && values["list-shape"] === "archive-title");
+  const file = process.env.OPENCLAW_CONFIG_PATH!;
+  const saved = readFileSync(file, "utf8");
+  try {
+    if (proxy) {
+      const config: OpenClawConfig = JSON.parse(saved);
+      config.proxy = { ...config.proxy, proxyUrl: proxy };
+      writeFileSync(file, JSON.stringify(config));
+    }
+    const { measureArchiveTitleGateway } = await import("./session-archive-title-gateway.ts");
+    await measureArchiveTitleGateway({
+      root,
+      search: archiveQuery,
+      verify: values.mode === "verify",
+    });
+  } finally {
+    writeFileSync(file, saved);
+  }
+  process.exit(0);
+}
 const cfg: OpenClawConfig = JSON.parse(readFileSync(process.env.OPENCLAW_CONFIG_PATH!, "utf8"));
 const siblings = Array.from(
   { length: agents - 1 },
@@ -508,6 +537,14 @@ if (values["list-shape"] && values["list-shape"] !== "mixed") {
   const shapes: Record<string, SessionsListParams> = {
     default: {},
     archived: { archived: true },
+    "archive-title": {
+      source: "command-palette",
+      rowMode: "compact",
+      search: archiveQuery,
+      searchTitlesOnly: true,
+      limit: 3,
+      archived: true,
+    },
     all: { archived: "all" },
     sidebar: { source: "sidebar", rowMode: "sidebar", limit: 100, archived: false },
     full: { source: "sessions-page", limit: 100, archived: "all" },
@@ -993,7 +1030,7 @@ try {
     );
   const firstReadStarted = performance.now();
   const firstReadCpuStarted = process.threadCpuUsage();
-  const initialGolden = await capture();
+  const initialGolden = values["list-shape"] === "archive-title" ? undefined : await capture();
   const firstReadCpu = process.threadCpuUsage(firstReadCpuStarted);
   const firstReadMs = performance.now() - firstReadStarted;
   let sequence = 0;
@@ -1017,6 +1054,15 @@ try {
     }
   >();
   const responses = values.mode === "verify" ? createHash("sha256") : undefined;
+  const archiveSamples: Record<string, unknown>[] = [];
+  const countReads = values.mode === "verify" && values["list-shape"] === "archive-title";
+  let rowKeys = 0;
+  const collectReads = (event: unknown) => {
+    if (event && typeof event === "object" && "reads" in event && Array.isArray(event.reads)) {
+      rowKeys += event.reads.length;
+    }
+  };
+  const work = channel("openclaw.session.projection");
   const run = async (count: number, measured: boolean) => {
     const started = performance.now();
     for (let index = 0; index < count; index++) {
@@ -1115,11 +1161,53 @@ try {
           }
         });
       }
+      const invalidated = measured && values["list-shape"] === "archive-title";
+      const processStart = invalidated ? process.cpuUsage() : undefined;
+      const invalidateAt = invalidated ? performance.now() : 0;
+      if (invalidated) {
+        rowKeys = 0;
+        changes.sessionChanges.emit({ all: true, scope: "config" });
+      }
       before = process.threadCpuUsage();
       const callStarted = performance.now();
       const query = cases[sequence % cases.length]!;
       const result = await read(sequence++);
+      const returned = performance.now();
       used = process.threadCpuUsage(before);
+      if (processStart) {
+        const dirty = projection.dirtyRowCount;
+        const firstKeys = rowKeys;
+        const second = await readList({ ...query, offset: result.nextOffset ?? 3 });
+        const paged = performance.now();
+        const afterPage = projection.dirtyRowCount;
+        const pageKeys = rowKeys - firstKeys;
+        do {
+          await projection.ensureMaterialized();
+        } while (projection.needsMaterialization);
+        const settled = performance.now();
+        const cpu = process.cpuUsage(processStart);
+        archiveSamples.push({
+          firstMs: returned - callStarted,
+          pageMs: paged - returned,
+          drainMs: settled - paged,
+          totalMs: settled - invalidateAt,
+          invalidationMs: callStarted - invalidateAt,
+          ...(countReads ? { firstKeys, pageKeys, drainKeys: rowKeys - firstKeys - pageKeys } : {}),
+          cpuMs: (cpu.user + cpu.system) / 1000,
+          peakKiB: process.resourceUsage().maxRSS,
+          dirty,
+          afterPage,
+          finalDirty: projection.dirtyRowCount,
+          count: result.count,
+          total: result.totalCount,
+          next: second.count,
+          digest: createHash("sha256")
+            .update(canonicalResult(result))
+            .update(canonicalResult(second))
+            .digest("hex"),
+          load: loadavg(),
+        });
+      }
       if (
         values.mode === "verify" &&
         values["running-candidates"] &&
@@ -1140,7 +1228,7 @@ try {
       assert(result.totalCount >= result.count);
       responses?.update(canonicalResult(result));
       if (measured) {
-        durations.push(performance.now() - callStarted);
+        durations.push(returned - callStarted);
         listCpuMicros += used.user + used.system;
         returnedRows += result.count;
         if (values["search-workload"]) {
@@ -1275,6 +1363,10 @@ try {
       }
       syncBuiltinESMExports();
     }
+    if (countReads) {
+      work.subscribe(collectReads);
+      restore.defer(() => work.unsubscribe(collectReads));
+    }
     await run(iterations, true);
   } finally {
     restore.dispose();
@@ -1384,7 +1476,7 @@ try {
     }
   }
   const golden = {
-    initial: initialGolden,
+    ...(initialGolden === undefined ? {} : { initial: initialGolden }),
     final: await capture(),
     ...(responses ? { responses: responses.digest("hex") } : {}),
     ...(eventResponses ? { collectorRows: eventResponses.digest("hex") } : {}),
@@ -1424,6 +1516,7 @@ try {
   durations.sort((a, b) => a - b);
   const result = {
     mode: values.mode,
+    archiveSamples,
     searchQuery: values["search-query"],
     searchConcurrency,
     searchPhases,
