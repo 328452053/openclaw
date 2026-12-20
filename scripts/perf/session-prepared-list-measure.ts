@@ -53,6 +53,7 @@ const { values } = parseArgs({
     "search-profile": { type: "boolean", default: false },
     "list-shape": { type: "string" },
     "archive-gateway": { type: "boolean", default: false },
+    "archive-repetitions": { type: "string", default: "1" },
     "reuse-fixture": { type: "boolean", default: false },
     "acp-rows": { type: "boolean", default: false },
     "source-ref": { type: "string" },
@@ -137,6 +138,7 @@ const integer = (
     | "updates-per-list"
     | "active-runs"
     | "archived-sessions"
+    | "archive-repetitions"
     | "row-updates-per-list",
   min = 1,
 ) => parseStrictIntegerOption({ raw: values[name], label: `--${name}`, min, fallback: min });
@@ -239,6 +241,7 @@ if (values["archive-gateway"]) {
       root,
       search: archiveQuery,
       verify: values.mode === "verify",
+      repetitions: integer("archive-repetitions"),
     });
   } finally {
     writeFileSync(file, saved);

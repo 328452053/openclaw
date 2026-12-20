@@ -13,6 +13,7 @@ export async function measureArchiveTitleGateway(params: {
   search: string;
   verify: boolean;
   root: string;
+  repetitions: number;
 }) {
   const port = await getFreePort();
   const sample = channel("openclaw.session.projection.sample");
@@ -20,6 +21,7 @@ export async function measureArchiveTitleGateway(params: {
   let pending: boolean | undefined;
   let dirty = 0;
   let reads = 0;
+  let batches = 0;
   const observe = (event: unknown) => {
     if (isRecord(event)) {
       if (typeof event.pending === "boolean" && typeof event.dirty === "number") {
@@ -28,6 +30,7 @@ export async function measureArchiveTitleGateway(params: {
       }
       if (params.verify && Array.isArray(event.reads)) {
         reads += event.reads.length;
+        batches++;
       }
     }
   };
@@ -40,7 +43,7 @@ export async function measureArchiveTitleGateway(params: {
     if (!params.verify) {
       work.unsubscribe(observe);
     }
-    return { pending, dirty, reads: params.verify ? reads : undefined };
+    return { pending, dirty, ...(params.verify ? { reads, batches } : {}) };
   };
   const settle = async () => {
     const deadline = performance.now() + 120_000;
@@ -102,12 +105,13 @@ export async function measureArchiveTitleGateway(params: {
       }
       return result;
     };
-    for (const scenario of ["cold", "warm", "overlap"]) {
+    const runScenario = async (scenario: "cold" | "warm" | "overlap", repetition: number) => {
       if (scenario !== "cold") {
         await list(0);
         await settle();
       }
       reads = 0;
+      batches = 0;
       const histogram = monitorEventLoopDelay({ resolution: 1 });
       histogram.enable();
       await delay(2);
@@ -149,6 +153,7 @@ export async function measureArchiveTitleGateway(params: {
         "GATEWAY",
         JSON.stringify({
           scenario,
+          repetition,
           startupWaitMs,
           total: firstPage.totalCount,
           digest,
@@ -167,6 +172,12 @@ export async function measureArchiveTitleGateway(params: {
           load: loadavg(),
         }),
       );
+    };
+    await runScenario("cold", 0);
+    for (const scenario of ["warm", "overlap"] as const) {
+      for (let repetition = 0; repetition < params.repetitions; repetition++) {
+        await runScenario(scenario, repetition);
+      }
     }
   } finally {
     peer.close();

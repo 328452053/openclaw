@@ -9,6 +9,10 @@ import { buildSessionsListQuery } from "../../ui/src/pages/sessions/list-query.j
 import { createTestGatewayClient } from "../../ui/src/test-helpers/gateway-client.js";
 import { replaceSessionEntrySync, loadSessionEntry } from "../config/sessions/session-accessor.js";
 import { recordSessionParticipant } from "../config/sessions/session-accessor.sqlite-participants.native.js";
+import {
+  addSessionMember,
+  removeSessionMember,
+} from "../config/sessions/session-sharing-store.native.js";
 import { SESSION_TOTAL_TOKENS_VERSION } from "../config/sessions/types.js";
 import { sessionChanges } from "../sessions/session-row-changes.js";
 import { AsyncWorkScope } from "../shared/async-work-scope.js";
@@ -33,6 +37,16 @@ import { listProjectedSessions } from "./session-utils-list.js";
 import type { SessionsListResult } from "./session-utils.types.js";
 
 afterEach(() => vi.restoreAllMocks());
+
+function seedUnrelatedArchives(count: number, prefix: string) {
+  for (let index = 0; index < count; index++) {
+    const sessionId = `${prefix}-${index}`;
+    replaceSessionEntrySync(
+      { agentId: "main", sessionKey: `agent:main:${sessionId}` },
+      { sessionId, label: `Unrelated ${index}`, updatedAt: 1, archivedAt: 1, visibility: "shared" },
+    );
+  }
+}
 
 it("includes already-materialized titles in each compact Sessions page window", async () => {
   await withOpenClawTestState({ scenario: "minimal" }, async () => {
@@ -118,6 +132,7 @@ it("reads only the visible archive title page after a config refresh", async () 
       );
       return sessionKey;
     });
+    seedUnrelatedArchives(505, "archive-fill");
     cleanup.use(holdForeground());
     using projection = await createTestProjection({ cfg, modelCatalog: [] });
     await projection.ensureMaterialized();
@@ -137,6 +152,7 @@ it("reads only the visible archive title page after a config refresh", async () 
       limit: 3,
     } as const;
     sessionChanges.emit({ all: true, scope: "config" });
+    expect(projection.largeConfigInvalidation).toBe(true);
     expect(
       await listSessions({ context, client, request: { ...request, search: "absent" } }),
     ).toMatchObject({ sessions: [], totalCount: 0, people: [], owners: [] });
@@ -188,8 +204,145 @@ it("reads only the visible archive title page after a config refresh", async () 
     ).toHaveLength(0);
     await projection.ensureMaterialized();
     expect(projection.dirtyRowCount).toBe(0);
+    expect(projection.largeConfigInvalidation).toBe(true);
+    const later = await listSessions({
+      context,
+      client,
+      request: { ...request, agentId: "main", offset: 3 },
+    });
+    expect(later.sessions.map((row) => row.key)).toEqual(keys.slice(4, 7));
+    replaceSessionEntrySync(
+      { agentId: "main", sessionKey: keys[1]! },
+      { ...loadSessionEntry({ agentId: "main", sessionKey: keys[1]! })!, visibility: "draft" },
+    );
+    const changed = await listSessions({ context, client, request });
+    expect(changed.totalCount).toBe(5);
+    expect(changed.sessions.map((row) => row.key)).toEqual(keys.slice(2, 5));
+    const ordinary = await listSessions({
+      context,
+      client,
+      request: { archived: false, rowMode: "compact", limit: 3 },
+    });
+    expect(ordinary.sessions.map((row) => row.key)).toEqual([keys[7]]);
+    expect(await listSessions({ context, client: restricted, request })).toMatchObject({
+      sessions: [],
+      totalCount: 0,
+    });
+    await projection.ensureMaterialized();
+    expect(projection.dirtyRowCount).toBe(0);
   });
 });
+
+it("rechecks membership and order for a narrow archive query after the projection drains", async () => {
+  await withOpenClawTestState({ scenario: "minimal" }, async () => {
+    const cfg = { ...rolePolicyConfig(), agents: { entries: { main: {}, other: {} } } };
+    const client = roleClient("invited", "archive-member");
+    const viewer = ensureProfileForEmail("archive-member@example.test").id;
+    const owner = ensureProfileForEmail("archive-owner@example.test").id;
+    using cleanup = new DisposableStack();
+    cleanup.defer((await prepareUserProfileCatalog()).release);
+    prepareGatewayRecipientProfile(client);
+    seedUnrelatedArchives(511, "outside");
+    const targets = ["first", "second"].map((sessionId, index) => {
+      const target = { agentId: "other", sessionKey: `agent:other:${sessionId}` };
+      replaceSessionEntrySync(target, {
+        sessionId,
+        updatedAt: 10 - index,
+        archivedAt: 1,
+        label: `Investigation ${index}`,
+        visibility: "shared",
+        createdActor: { type: "human", source: "profile", id: owner },
+      });
+      addSessionMember(target, { identityId: viewer, addedBy: owner });
+      return target;
+    });
+    cleanup.use(holdForeground());
+    using projection = await createTestProjection({ cfg, modelCatalog: [] });
+    await projection.ensureMaterialized();
+    const context = bindSessionRowProjection(requestContext(cfg), () => projection);
+    const list = (offset: number) =>
+      listSessions({
+        context,
+        client,
+        request: {
+          agentId: "other",
+          archived: true,
+          rowMode: "compact",
+          searchTitlesOnly: true,
+          search: "investigation",
+          offset,
+          limit: 1,
+        },
+      });
+    sessionChanges.emit({ all: true, scope: "config" });
+    expect(projection.largeConfigInvalidation).toBe(true);
+    expect(await list(0)).toMatchObject({
+      totalCount: 2,
+      sessions: [{ key: targets[0]!.sessionKey }],
+    });
+    await projection.ensureMaterialized();
+    const second = targets[1]!;
+    expect(await list(1)).toMatchObject({ totalCount: 2, sessions: [{ key: second.sessionKey }] });
+    removeSessionMember(second, viewer);
+    expect(await list(1)).toMatchObject({ totalCount: 1, sessions: [] });
+    addSessionMember(second, { identityId: viewer, addedBy: owner });
+    replaceSessionEntrySync(second, { ...loadSessionEntry(second)!, updatedAt: 20 });
+    expect(await list(0)).toMatchObject({ totalCount: 2, sessions: [{ key: second.sessionKey }] });
+    replaceSessionEntrySync(second, { ...loadSessionEntry(second)!, label: "Unrelated" });
+    expect(await list(0)).toMatchObject({
+      totalCount: 1,
+      sessions: [{ key: targets[0]!.sessionKey }],
+    });
+    await projection.ensureMaterialized();
+    expect(projection.dirtyRowCount).toBe(0);
+  });
+});
+
+it.each([200, 511, 512, 513])(
+  "uses the one-batch path or large-invalidation path for %i affected rows",
+  async (count) => {
+    await withOpenClawTestState({ scenario: "minimal" }, async () => {
+      seedUnrelatedArchives(count, "boundary");
+      using _ = holdForeground();
+      using projection = await createTestProjection({ cfg: {}, modelCatalog: [] });
+      await projection.ensureMaterialized();
+      const reads: string[] = [];
+      watchRowFacts((database) => (input) => {
+        reads.push(...input.sessionKeys);
+        return database.readRowFacts(input);
+      });
+      sessionChanges.emit({ all: true, scope: "config" });
+      expect(projection.largeConfigInvalidation).toBe(count > 512);
+      const result = await listProjectedSessions({
+        projection,
+        opts: {
+          archived: true,
+          searchTitlesOnly: true,
+          search: "absent",
+          limit: 3,
+        },
+      });
+      expect(result.sessions).toEqual([]);
+      expect(result.totalCount).toBe(0);
+      if (count > 512) {
+        expect(reads).toEqual([]);
+      } else {
+        expect(reads).toHaveLength(count);
+        expect(new Set(reads).size).toBe(count);
+      }
+      await projection.ensureMaterialized();
+      expect(projection.dirtyRowCount).toBe(0);
+      expect(projection.largeConfigInvalidation).toBe(count > 512);
+      if (count > 512) {
+        sessionChanges.emit({ all: true, scope: "config", factsInvalidated: true });
+        expect(projection.largeConfigInvalidation).toBe(false);
+        await projection.ensureMaterialized();
+        expect(new Set(reads).size).toBe(count);
+        expect(projection.dirtyRowCount).toBe(0);
+      }
+    });
+  },
+);
 
 it("rechecks archive visibility and cancellation after a title page read", async () => {
   await withOpenClawTestState({ scenario: "minimal" }, async () => {
@@ -212,6 +365,7 @@ it("rechecks archive visibility and cancellation after a title page read", async
         createdActor: { type: "human", source: "profile", id: owner },
       },
     );
+    seedUnrelatedArchives(512, "interleaved-archive");
     cleanup.use(holdForeground());
     using projection = await createTestProjection({
       cfg,
@@ -245,6 +399,7 @@ it("rechecks archive visibility and cancellation after a title page read", async
     });
     const refresh = () => sessionChanges.emit({ all: true, scope: "config" });
     refresh();
+    expect(projection.largeConfigInvalidation).toBe(true);
     interrupt = () => {
       current = rolePolicyConfig();
       current.gateway!.roles!.definitions!.view = current.gateway!.roles!.definitions!.none!;
