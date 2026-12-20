@@ -8,7 +8,10 @@ import {
 import { buildSessionsListQuery } from "../../ui/src/pages/sessions/list-query.js";
 import { createTestGatewayClient } from "../../ui/src/test-helpers/gateway-client.js";
 import { replaceSessionEntrySync, loadSessionEntry } from "../config/sessions/session-accessor.js";
+import { recordSessionParticipant } from "../config/sessions/session-accessor.sqlite-participants.native.js";
 import { SESSION_TOTAL_TOKENS_VERSION } from "../config/sessions/types.js";
+import { sessionChanges } from "../sessions/session-row-changes.js";
+import { AsyncWorkScope } from "../shared/async-work-scope.js";
 import { sessionToolListPages } from "../shared/session-tool-list-page.js";
 import { prepareUserProfileCatalog } from "../state/user-profile-list.js";
 import { ensureProfileForEmail } from "../state/user-profiles.js";
@@ -18,7 +21,14 @@ import { serializeGatewayFrame } from "./serialized-json.js";
 import { listSessions, requestContext } from "./server-methods/sessions-read-cache.test-support.js";
 import * as listFilters from "./session-list-filters.js";
 import { retainSessionListForegroundWork } from "./session-projection-work.js";
+import { bindSessionRowProjection } from "./session-row-projection-access.js";
+import {
+  createTestProjection,
+  holdForeground,
+  watchRowFacts,
+} from "./session-row-projection.read-fixture.test-support.js";
 import { roleClient, rolePolicyConfig } from "./session-sharing.test-utils.js";
+import { listProjectedSessions } from "./session-utils-list.js";
 import type { SessionsListResult } from "./session-utils.types.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -74,6 +84,178 @@ it("includes already-materialized titles in each compact Sessions page window", 
     expect(next.sessions).toHaveLength(1);
     expect(next.sessions[0]).toMatchObject({ key: nextKey, derivedTitle: nextTitle });
     expect(next.sessions[0]?.lastMessagePreview).toBeUndefined();
+  });
+});
+
+it("reads only the visible archive title page after a config refresh", async () => {
+  await withOpenClawTestState({ scenario: "minimal" }, async () => {
+    const cfg = rolePolicyConfig();
+    const client = roleClient("view", "archive-reader");
+    const restricted = roleClient("none", "archive-restricted");
+    const owner = ensureProfileForEmail("owner@example.test").id;
+    const participant = ensureProfileForEmail("participant@example.test").id;
+    using _ = { [Symbol.dispose]: (await prepareUserProfileCatalog()).release };
+    prepareGatewayRecipientProfile(client);
+    prepareGatewayRecipientProfile(restricted);
+    const keys = Array.from({ length: 8 }, (_, index) => {
+      const sessionKey = `agent:main:review-${index}`;
+      replaceSessionEntrySync(
+        { agentId: "main", sessionKey },
+        {
+          sessionId: `review-${index}`,
+          label: `Investigation ${index}`,
+          updatedAt: 100 - index,
+          archivedAt: index === 7 ? undefined : 1,
+          visibility: index === 0 ? "draft" : "shared",
+          createdActor: { type: "human", source: "profile", id: owner },
+        },
+      );
+      recordSessionParticipant(
+        { agentId: "main", sessionKey },
+        { identity: { type: "profile", id: participant }, promptedAt: 1 },
+      );
+      return sessionKey;
+    });
+    using foreground = holdForeground();
+    using projection = await createTestProjection({ cfg, modelCatalog: [] });
+    await projection.ensureMaterialized();
+    const context = bindSessionRowProjection(requestContext(cfg), () => projection);
+    const reads: string[] = [];
+    watchRowFacts((database) => (input) => {
+      reads.push(...input.sessionKeys);
+      return database.readRowFacts(input);
+    });
+    const request = {
+      source: "command-palette",
+      rowMode: "compact",
+      archived: true,
+      searchTitlesOnly: true,
+      search: "investigation",
+      includePeople: true,
+      limit: 3,
+    } as const;
+    sessionChanges.emit({ all: true, scope: "config" });
+    expect(
+      await listSessions({ context, client, request: { ...request, search: "absent" } }),
+    ).toMatchObject({ sessions: [], totalCount: 0, people: [], owners: [] });
+    expect(reads).toEqual([]);
+    expect(projection.dirtyRowCount).toBe(0);
+    sessionChanges.emit({ all: true, scope: "config" });
+    const first = await listSessions({ context, client, request });
+    expect(first).toMatchObject({
+      totalCount: 6,
+      nextOffset: 3,
+      hasMore: true,
+      owners: [{ id: owner }],
+      people: expect.arrayContaining([
+        expect.objectContaining({
+          identity: { type: "profile", id: participant },
+          sessionCount: 6,
+        }),
+      ]),
+    });
+    expect(first.sessions.map((row) => row.label)).toEqual([
+      "Investigation 1",
+      "Investigation 2",
+      "Investigation 3",
+    ]);
+    expect(first.sessions.map((row) => row.key)).toEqual(keys.slice(1, 4));
+    expect(reads.toSorted()).toEqual(keys.slice(1, 4));
+    reads.length = 0;
+    expect(await listSessions({ context, client: restricted, request })).toMatchObject({
+      sessions: [],
+      totalCount: 0,
+      owners: [],
+    });
+    expect(reads).toEqual([]);
+    const second = await listSessions({ context, client, request: { ...request, offset: 3 } });
+    expect(second).toMatchObject({
+      totalCount: 6,
+      hasMore: false,
+      nextOffset: null,
+      owners: first.owners,
+      people: first.people,
+    });
+    expect(second.sessions.map((row) => row.key)).toEqual(keys.slice(4, 7));
+    expect(reads.toSorted()).toEqual(keys.slice(4, 7));
+    await projection.ensureMaterialized();
+    expect(projection.dirtyRowCount).toBe(0);
+  });
+});
+
+it("rechecks archive visibility and cancellation after a title page read", async () => {
+  await withOpenClawTestState({ scenario: "minimal" }, async () => {
+    const cfg = rolePolicyConfig();
+    let current = cfg;
+    const client = roleClient("view", "archive-reader");
+    const owner = ensureProfileForEmail("owner@example.test").id;
+    using _ = { [Symbol.dispose]: (await prepareUserProfileCatalog()).release };
+    prepareGatewayRecipientProfile(client);
+    const key = "agent:main:review";
+    replaceSessionEntrySync(
+      { agentId: "main", sessionKey: key },
+      {
+        sessionId: "review",
+        label: "Investigation",
+        updatedAt: 100,
+        archivedAt: 1,
+        visibility: "shared",
+        createdActor: { type: "human", source: "profile", id: owner },
+      },
+    );
+    using foreground = holdForeground();
+    using projection = await createTestProjection({
+      cfg,
+      getConfig: () => current,
+      modelCatalog: [],
+    });
+    await projection.ensureMaterialized();
+    const onResult = vi.fn();
+    const list = () =>
+      listProjectedSessions({
+        projection,
+        client,
+        onResult,
+        opts: {
+          source: "command-palette",
+          rowMode: "compact",
+          archived: true,
+          searchTitlesOnly: true,
+          search: "investigation",
+          limit: 3,
+          includePeople: true,
+        },
+      });
+    let interrupt: (() => void) | undefined;
+    watchRowFacts((database) => async (input) => {
+      const result = await database.readRowFacts(input);
+      const run = interrupt;
+      interrupt = undefined;
+      run?.();
+      return result;
+    });
+    const refresh = () => sessionChanges.emit({ all: true, scope: "config" });
+    refresh();
+    interrupt = () => {
+      current = rolePolicyConfig();
+      current.gateway!.roles!.definitions!.view = current.gateway!.roles!.definitions!.none!;
+      refresh();
+    };
+    expect(await list()).toMatchObject({ sessions: [], owners: [], totalCount: 0 });
+    expect(interrupt).toBeUndefined();
+    await projection.ensureMaterialized();
+    current = cfg;
+    refresh();
+    onResult.mockClear();
+    const scope = new AsyncWorkScope();
+    const reason = new Error("canceled archive lookup");
+    interrupt = () => scope.beginClose(reason);
+    await expect(scope.run(list)).rejects.toBe(reason);
+    await scope.drain();
+    expect(onResult).not.toHaveBeenCalled();
+    await projection.ensureMaterialized();
+    expect(await list()).toMatchObject({ sessions: [{ key }], totalCount: 1 });
+    expect(projection.dirtyRowCount).toBe(0);
   });
 });
 
