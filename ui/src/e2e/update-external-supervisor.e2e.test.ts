@@ -65,7 +65,11 @@ suite.define(() => {
           const dialog = page.locator("openclaw-modal-dialog");
           await dialog.getByRole("button", { name: "Update and restart", exact: true }).click();
           await gateway.waitForRequest("update.run");
-          await dialog.getByText("external-supervisor-update-required", { exact: false }).waitFor();
+          await dialog
+            .getByText("Ask whoever manages this deployment to update OpenClaw.", {
+              exact: false,
+            })
+            .waitFor();
           const copy = dialog.locator(".external-supervisor-guidance");
           if (externalSupervisorGuidance) {
             await copy.waitFor();
@@ -78,7 +82,9 @@ suite.define(() => {
           }
           const target = externalSupervisorGuidance
             ? copy
-            : dialog.getByText("external-supervisor-update-required", { exact: false });
+            : dialog.getByText("Ask whoever manages this deployment to update OpenClaw.", {
+                exact: false,
+              });
           const frame = await takeControlUiScreenshotFrame(
             page,
             dialog.locator(".oc-dialog"),
@@ -134,7 +140,7 @@ suite.define(() => {
           await dialog.waitFor({ state: "detached" });
           const settings = page.locator(".updates-timeline");
           await settings
-            .getByText("external-supervisor-update-required", { exact: false })
+            .getByText("Ask whoever manages this deployment to update OpenClaw.", { exact: false })
             .waitFor();
           if (externalSupervisorGuidance) {
             expect(await settings.locator(".external-supervisor-guidance code").textContent()).toBe(
