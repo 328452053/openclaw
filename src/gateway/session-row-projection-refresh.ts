@@ -329,6 +329,12 @@ export function createSessionRowRefresh(
       }
     }
   }
+  async function prepareTopology() {
+    await owner.topology();
+    if (owner.largeConfigInvalidation() && owner.dirty.size > MAX_SESSION_ROW_FACTS_KEYS) {
+      await yieldSessionListWork();
+    }
+  }
   function reconcileConfigMetadata(id: string) {
     const row = owner.rows.get(id);
     if (
@@ -466,7 +472,7 @@ export function createSessionRowRefresh(
           }
           if (owner.state().topologyDirty) {
             candidates = undefined;
-            await owner.topology();
+            await prepareTopology();
           }
           if (owner.state().disposed || owner.state().topologyDirty) {
             continue;
@@ -578,7 +584,7 @@ export function createSessionRowRefresh(
       return;
     }
     if (owner.state().topologyDirty) {
-      await owner.topology();
+      await prepareTopology();
       if (owner.state().disposed || owner.state().topologyDirty) {
         return;
       }

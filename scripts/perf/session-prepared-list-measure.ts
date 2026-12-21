@@ -224,28 +224,21 @@ assert.equal(
 );
 const archiveQuery =
   values["search-query"] === "searchwalkcommon" ? "investigation" : values["search-query"];
-const proxy = process.env.HTTPS_PROXY;
-process.env = { ...fixture.env };
+process.env = {
+  ...fixture.env,
+  ...(values["archive-gateway"] && process.env.HTTPS_PROXY
+    ? { HTTPS_PROXY: process.env.HTTPS_PROXY }
+    : {}),
+};
 if (values["archive-gateway"]) {
   assert(values["reuse-fixture"] && values["list-shape"] === "archive-title");
-  const file = process.env.OPENCLAW_CONFIG_PATH!;
-  const saved = readFileSync(file, "utf8");
-  try {
-    if (proxy) {
-      const config: OpenClawConfig = JSON.parse(saved);
-      config.proxy = { ...config.proxy, proxyUrl: proxy };
-      writeFileSync(file, JSON.stringify(config));
-    }
-    const { measureArchiveTitleGateway } = await import("./session-archive-title-gateway.ts");
-    await measureArchiveTitleGateway({
-      root,
-      search: archiveQuery,
-      verify: values.mode === "verify",
-      repetitions: integer("archive-repetitions"),
-    });
-  } finally {
-    writeFileSync(file, saved);
-  }
+  const { measureArchiveTitleGateway } = await import("./session-archive-title-gateway.ts");
+  await measureArchiveTitleGateway({
+    root,
+    search: archiveQuery,
+    verify: values.mode === "verify",
+    repetitions: integer("archive-repetitions"),
+  });
   process.exit(0);
 }
 const cfg: OpenClawConfig = JSON.parse(readFileSync(process.env.OPENCLAW_CONFIG_PATH!, "utf8"));
@@ -1210,6 +1203,7 @@ try {
           ...(countReads ? { firstKeys, pageKeys, drainKeys: rowKeys - firstKeys - pageKeys } : {}),
           cpuMs: (cpu.user + cpu.system) / 1000,
           peakKiB: process.resourceUsage().maxRSS,
+          peakKiBScope: "process-lifetime",
           dirty,
           afterPage,
           finalDirty: archiveProjection.dirtyRowCount,

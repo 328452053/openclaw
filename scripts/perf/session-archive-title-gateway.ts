@@ -168,6 +168,7 @@ export async function measureArchiveTitleGateway(params: {
           totalMs: end - start,
           cpuMs: (used.user + used.system) / 1000,
           peakKiB: process.resourceUsage().maxRSS,
+          peakKiBScope: "process-lifetime",
           pause: histogram.max / 1e6,
           load: loadavg(),
         }),
