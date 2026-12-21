@@ -93,11 +93,12 @@ it("hands off one switch request and leaves the saved choice alone when Settings
   context.runtimeConfig.state.configSnapshot = configSnapshot({}, "stale-settings");
   element.configObject = {};
   await waitText(element, "Switch to Knowledge");
+  refresh.mockImplementationOnce(async () => {
+    context.runtimeConfig.state.configSnapshot = configSnapshot({}, "new-settings");
+    element.configObject = {};
+  });
   button().click();
-  await waitText(element, "Couldn’t confirm the switch");
-  expect(button().textContent).toContain("Try again");
-  context.runtimeConfig.state.configSnapshot = configSnapshot({}, "new-settings");
-  element.configObject = {};
+  await waitForSolid(() => expect(requests).toHaveLength(2));
   await waitText(element, "Switch to Knowledge");
   refresh.mockRejectedValueOnce(new Error("Settings unavailable"));
   button().click();

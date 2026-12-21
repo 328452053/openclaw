@@ -345,7 +345,16 @@ export default definePluginEntry({
     api.registerGatewayMethod(
       "memory.knowledgeImport.start",
       async ({ context, params, respond }) => {
-        const config = context.getRuntimeConfig();
+        const mutation = await import("openclaw/plugin-sdk/config-mutation");
+        const { snapshot } = await mutation.readConfigFileSnapshotForWrite();
+        if (
+          !snapshot.valid ||
+          !snapshot.hash ||
+          context.configRevisionProjector.projectRawHash(snapshot.hash) !== params.baseHash
+        ) {
+          throw new Error("Refresh memory settings before switching.");
+        }
+        const config = snapshot.runtimeConfig;
         if (config.gateway?.reload?.mode === "off") {
           respond(true, { blocked: "restart" });
           return;
@@ -371,14 +380,9 @@ export default definePluginEntry({
           }
         }
         await api.runtime.config.mutateConfigFile({
+          baseHash: snapshot.hash,
           afterWrite: { mode: "auto" },
-          mutate(draft, { previousHash }) {
-            if (
-              !previousHash ||
-              context.configRevisionProjector.projectRawHash(previousHash) !== params.baseHash
-            ) {
-              throw new Error("Refresh memory settings before switching.");
-            }
+          mutate(draft) {
             draft.plugins ??= {};
             const plugins = draft.plugins;
             plugins.entries ??= {};
