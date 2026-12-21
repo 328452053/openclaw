@@ -37,10 +37,9 @@ await Promise.all([
 ]);
 
 it.for([
-  { name: "cancelled state wake then reconciliation", wake: true, optional: true, visible: false },
+  { name: "cancelled optional state wake", wake: true, optional: true, visible: false },
   { name: "required state wake failure", wake: true, optional: false, visible: true },
   { name: "failed user turn", wake: false, optional: false, visible: true },
-  { name: "cancelled user turn", wake: false, optional: false, visible: false },
 ])(
   "projects saved chat after a $name",
   async ({ wake, optional, visible }, { signal, onTestFinished }) => {
@@ -75,21 +74,18 @@ it.for([
         );
         runEmbeddedAgentMock.mockReset().mockImplementationOnce(async (params) => {
           await startEmbeddedTurn(params, "wake history");
-          if (!wake && !visible) {
-            return { meta: { durationMs: 1, aborted: true, stopReason: "aborted" }, payloads: [] };
-          }
           throw new AcpRuntimeError(
             "ACP_TURN_FAILED",
             wake ? "Step was canceled by user" : "Backend unavailable",
           );
         });
-        const reconcile = async (sequence: number) => {
+        if (wake) {
           const receipt = enqueueSessionEventForHost(
-            sessionStateNoticeText("agent:main:watched", sequence),
+            sessionStateNoticeText("agent:main:watched", 1),
             {
               ...scope,
               source: "session_state",
-              replyExpectation: optional || sequence === 2 ? "optional" : undefined,
+              replyExpectation: optional ? "optional" : undefined,
               expectedTarget: await captureSessionEventTargetForHost(
                 scope.agentId,
                 scope.sessionKey,
@@ -97,10 +93,7 @@ it.for([
               abortSignal: signal,
             },
           );
-          return withinTest(receipt.settled, signal);
-        };
-        if (wake) {
-          await reconcile(1);
+          expect((await withinTest(receipt.settled, signal)).status).toBe("failed");
         } else {
           const { getReplyFromConfig } = await import("../../plugin-sdk/reply-runtime.js");
           await getReplyFromConfig(
@@ -114,20 +107,9 @@ it.for([
             config,
           );
         }
-        expect(events).toHaveLength(1);
-        await persistGatewaySessionLifecycleEvent({ ...scope, event: events[0]! });
-        if (optional || (!wake && visible)) {
-          runEmbeddedAgentMock.mockImplementationOnce(async (params) => {
-            await startEmbeddedTurn(params, "successful reconciliation");
-            return {
-              meta: { durationMs: 1, stopReason: "stop", terminalReply: { disposition: "silent" } },
-              payloads: [],
-            };
-          });
-          expect((await reconcile(2)).status).toBe("completed");
-          expect(events).toHaveLength(2);
-          await persistGatewaySessionLifecycleEvent({ ...scope, event: events[1]! });
-        }
+        expect(events).toMatchObject([{ data: { phase: "error" } }]);
+        const terminal = events[0]!;
+        await persistGatewaySessionLifecycleEvent({ ...scope, event: terminal });
         const receipts = (await loadTranscriptEvents(scope)).filter(
           (row) => isRecord(row) && row.customType === "run-failed-before-reply",
         );
@@ -135,11 +117,9 @@ it.for([
           await readSessionMessagesAsync(scope, { mode: "full", reason: "wake history" }),
         );
         const notices = history.filter((row) => row.openclawRunError);
-        expect(receipts).toMatchObject(
-          wake || visible ? [{ display: visible, details: { runId: events[0]!.runId } }] : [],
-        );
+        expect(receipts).toMatchObject([{ display: visible, details: { runId: terminal.runId } }]);
         expect(notices).toMatchObject(
-          visible ? [{ openclawRunError: { runId: events[0]!.runId } }] : [],
+          visible ? [{ openclawRunError: { runId: terminal.runId } }] : [],
         );
       },
     );

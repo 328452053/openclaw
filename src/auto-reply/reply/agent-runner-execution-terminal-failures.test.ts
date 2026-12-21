@@ -165,6 +165,20 @@ it("keeps a generic host failure visible after partial delivery", async () => {
   expect(terminals[0]?.data.suppressErrorNotice).not.toBe(true);
 });
 
+it("keeps a generic non-host failure visible on an optional turn", async () => {
+  state.runEmbeddedAgentMock.mockRejectedValueOnce(new Error("Synthetic runner failure"));
+  const result = await runRawTurn({
+    followupRun: createFollowupRun({ terminalReplyExpectation: "optional" }),
+  });
+  expect(result.outcome).toMatchObject({
+    kind: "rejected",
+    payload: { isError: true, text: "" },
+  });
+  const terminals = terminalEvents(result.runId);
+  expect(terminals).toMatchObject([{ data: { phase: "error" } }]);
+  expect(terminals[0]?.data.suppressErrorNotice).not.toBe(true);
+});
+
 it("records a started harness failure's own explanation in chat history", async () => {
   await withOpenClawTestState({ scenario: "minimal" }, async () => {
     setRuntimeConfigSnapshot({});
