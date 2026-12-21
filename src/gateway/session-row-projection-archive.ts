@@ -218,8 +218,11 @@ export function createSessionRowProjectionArchive(params: {
         params.rows.forEach((row, id) => {
           if (
             !row.storedEntry ||
-            records.hasPendingSessionRowMetadata(row) ||
-            params.dirty.has(id) ||
+            row.unresolvedDatabaseFacts ||
+            row.pendingDatabaseFacts ||
+            row.sharingEntry !== row.storedEntry ||
+            row.entryAcquisitionPending === true ||
+            (row.entryAcquisitionPending !== "config" && params.dirty.has(id)) ||
             resolveSessionPinnedHarnessId(row.storedEntry)
           ) {
             invalidate(row);

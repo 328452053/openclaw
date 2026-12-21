@@ -1593,8 +1593,9 @@ try {
     sessions,
     acpRows: values["acp-rows"],
     sourceRef: values["source-ref"] ?? "working-tree",
-    firstReadMs,
-    firstReadCpuMs: (firstReadCpu.user + firstReadCpu.system) / 1000,
+    ...(initialGolden === undefined
+      ? {}
+      : { firstReadMs, firstReadCpuMs: (firstReadCpu.user + firstReadCpu.system) / 1000 }),
     latencyMs: {
       median: durations[Math.floor(durations.length * 0.5)],
       p95: durations[Math.floor(durations.length * 0.95)],

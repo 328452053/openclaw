@@ -314,7 +314,7 @@ it("rechecks membership and order for a narrow archive query after the projectio
   });
 });
 
-it.each(["ordinary list", "catalog publication"])(
+it.each(["ordinary list", "catalog publication", "second config publication"])(
   "keeps a config refresh metadata-only across an intervening %s",
   async (intervening) => {
     await withOpenClawTestState({ scenario: "minimal" }, async () => {
@@ -332,7 +332,10 @@ it.each(["ordinary list", "catalog publication"])(
           const active = await listProjectedSessions({ projection, opts: { archived: false } });
           expect(active.sessions).toEqual([]);
         } else {
-          sessionChanges.emit({ all: true, scope: "catalog" });
+          sessionChanges.emit({
+            all: true,
+            scope: intervening === "catalog publication" ? "catalog" : "config",
+          });
         }
         const result = await listProjectedSessions({
           projection,
