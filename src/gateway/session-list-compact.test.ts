@@ -9,6 +9,7 @@ import {
 } from "../../ui/src/lib/sessions/session-requests.js";
 import { buildSessionsListQuery } from "../../ui/src/pages/sessions/list-query.js";
 import { createTestGatewayClient } from "../../ui/src/test-helpers/gateway-client.js";
+import * as runtimeOwnership from "../agents/harness/session-runtime-ownership.js";
 import { notifyPreparedModelRuntimePublication } from "../agents/prepared-model-runtime.publication-events.js";
 import { replaceSessionEntrySync, loadSessionEntry } from "../config/sessions/session-accessor.js";
 import { recordSessionParticipant } from "../config/sessions/session-accessor.sqlite-participants.native.js";
@@ -355,44 +356,58 @@ it.each(["ordinary list", "catalog publication", "second config publication"])(
   },
 );
 
-it("reindexes active children before a full search after scoped config preparation", async () => {
-  await withOpenClawTestState({ scenario: "minimal" }, async () => {
-    const cfg = rolePolicyConfig();
-    cfg.agents = { entries: { main: {}, other: {} } };
-    let current = cfg;
-    const key = "agent:main:dashboard:linked";
-    const parent = "agent:main:main";
-    replaceSessionEntrySync(
-      { agentId: "main", sessionKey: key },
-      {
-        sessionId: "linked",
-        label: "Linked investigation",
-        updatedAt: 1,
-        spawnedBy: parent,
-        spawnDepth: 1,
-      },
-    );
-    using projection = await createTestProjection({
-      cfg,
-      getConfig: () => current,
-      modelCatalog: [],
+it.each(["active", "pinned archive"])(
+  "reindexes %s children after scoped config preparation",
+  async (mode) => {
+    await withOpenClawTestState({ scenario: "minimal" }, async () => {
+      const cfg = rolePolicyConfig();
+      cfg.agents = { entries: { main: {}, other: {} } };
+      let current = cfg;
+      const pinned = mode === "pinned archive";
+      const key = pinned ? "agent:main:harness:row-native:linked" : "agent:main:dashboard:linked";
+      const parent = "agent:main:main";
+      replaceSessionEntrySync(
+        { agentId: "main", sessionKey: key },
+        {
+          sessionId: "linked",
+          label: "Linked investigation",
+          updatedAt: 1,
+          spawnedBy: parent,
+          spawnDepth: 1,
+          ...(pinned
+            ? { archivedAt: 1, modelSelectionLocked: true, agentHarnessId: "row-native" }
+            : {}),
+        },
+      );
+      using projection = await createTestProjection({
+        cfg,
+        getConfig: () => current,
+        modelCatalog: [],
+      });
+      await projection.ensureMaterialized();
+      const list = (spawnedBy: string) =>
+        listProjectedSessions({
+          projection,
+          opts: { search: "investigation", spawnedBy, archived: pinned, searchTitlesOnly: pinned },
+        });
+      expect(await list(parent)).toMatchObject({ totalCount: 1, sessions: [{ key }] });
+      const ownership = vi.spyOn(runtimeOwnership, "readSessionRuntimeOwnershipAsync");
+      await projection.withSelectionPreparation(async () => {
+        current = { ...cfg, session: { scope: "global" } };
+        sessionChanges.emit({ all: true, scope: "config" });
+        await projection.prepareSelection({ metadataOnly: true, scope: { agentId: "other" } });
+        expect(projection.dirtyRowCount).toBeGreaterThan(0);
+        expect(await list("global")).toMatchObject({ totalCount: 1, sessions: [{ key }] });
+        expect(await list(parent)).toMatchObject({ totalCount: 0, sessions: [] });
+        if (pinned) {
+          expect(ownership).toHaveBeenCalledWith(expect.objectContaining({ sessionKey: key }));
+        }
+      });
+      await projection.ensureMaterialized();
+      expect(projection.dirtyRowCount).toBe(0);
     });
-    await projection.ensureMaterialized();
-    const list = (spawnedBy: string) =>
-      listProjectedSessions({ projection, opts: { search: "investigation", spawnedBy } });
-    expect(await list(parent)).toMatchObject({ totalCount: 1, sessions: [{ key }] });
-    await projection.withSelectionPreparation(async () => {
-      current = { ...cfg, session: { scope: "global" } };
-      sessionChanges.emit({ all: true, scope: "config" });
-      await projection.prepareSelection({ metadataOnly: true, scope: { agentId: "other" } });
-      expect(projection.dirtyRowCount).toBeGreaterThan(0);
-      expect(await list("global")).toMatchObject({ totalCount: 1, sessions: [{ key }] });
-      expect(await list(parent)).toMatchObject({ totalCount: 0, sessions: [] });
-    });
-    await projection.ensureMaterialized();
-    expect(projection.dirtyRowCount).toBe(0);
-  });
-});
+  },
+);
 
 it("reports pending work while the loaded catalog refreshes after config invalidation", async () => {
   await withOpenClawTestState({ scenario: "minimal" }, async () => {

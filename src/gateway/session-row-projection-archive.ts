@@ -225,6 +225,7 @@ export function createSessionRowProjectionArchive(params: {
             row.entryAcquisitionPending === true ||
             (row.entryAcquisitionPending !== "config" && params.dirty.has(id))
           ) {
+            row.entryAcquisitionPending = true;
             invalidate(row);
             return;
           }
