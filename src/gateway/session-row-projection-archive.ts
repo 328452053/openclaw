@@ -217,13 +217,13 @@ export function createSessionRowProjectionArchive(params: {
       if (change.scope === "config" && !change.factsInvalidated) {
         params.rows.forEach((row, id) => {
           if (
-            !row.storedEntry ||
+            !row.configDependency ||
+            row.configDependency === "pinned" ||
             row.unresolvedDatabaseFacts ||
             row.pendingDatabaseFacts ||
             row.sharingEntry !== row.storedEntry ||
             row.entryAcquisitionPending === true ||
-            (row.entryAcquisitionPending !== "config" && params.dirty.has(id)) ||
-            resolveSessionPinnedHarnessId(row.storedEntry)
+            (row.entryAcquisitionPending !== "config" && params.dirty.has(id))
           ) {
             invalidate(row);
             return;
@@ -232,14 +232,10 @@ export function createSessionRowProjectionArchive(params: {
             row.entry?.archivedAt !== undefined && row.materialized ? demote(row) : row;
           current.databaseFactsRevision++;
           if (
+            current.configDependency === "stored-title" &&
             !current.entryAcquisitionPending &&
-            current.entry?.archivedAt !== undefined &&
-            (current.entry.label || current.entry.displayName) &&
             current.entry === current.storedEntry &&
-            !current.entry.parentSessionKey &&
-            !current.entry.spawnedBy &&
             current.parents.size === 0 &&
-            current.hasConversationRef === false &&
             records.hasCurrentUnmaterializedFacts(current)
           ) {
             return;

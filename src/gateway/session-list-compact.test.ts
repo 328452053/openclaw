@@ -17,6 +17,7 @@ import {
   removeSessionMember,
 } from "../config/sessions/session-sharing-store.native.js";
 import { SESSION_TOTAL_TOKENS_VERSION } from "../config/sessions/types.js";
+import * as harnessKeys from "../sessions/agent-harness-session-key.js";
 import { sessionChanges } from "../sessions/session-row-changes.js";
 import { AsyncWorkScope } from "../shared/async-work-scope.js";
 import { createDeferredCore } from "../shared/deferred.js";
@@ -414,7 +415,10 @@ it.each([200, 511, 512, 513])(
         reads.push(...input.sessionKeys);
         return database.readRowFacts(input);
       });
+      const classify = vi.spyOn(harnessKeys, "resolveSessionPinnedHarnessId");
       sessionChanges.emit({ all: true, scope: "config" });
+      expect(classify.mock.calls).toHaveLength(0);
+      classify.mockRestore();
       const queued = projection.dirtyRowCount;
       const result = await listProjectedSessions({
         projection,

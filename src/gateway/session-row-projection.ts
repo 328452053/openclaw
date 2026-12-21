@@ -236,6 +236,10 @@ export async function createSessionRowProjection(params: records.ProjectionOptio
   function put(row: records.Row) {
     const rowId = records.identity(row);
     const previous = rows.get(rowId);
+    row.configDependency =
+      previous && previous.storedEntry === row.storedEntry
+        ? previous.configDependency
+        : records.classifyConfigDependency(row);
     restoredRuns.update(previous?.storedEntry, row.storedEntry);
     childRows.replace(row);
     creators.update(previous, row);

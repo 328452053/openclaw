@@ -93,7 +93,7 @@ export type Row = Pick<GatewaySessionRow, "hasMessages"> & {
   storeTarget: SessionStoreTarget;
   storedEntry?: SessionEntry;
   entryAcquisitionPending?: true | "config";
-  readonly hasConversationRef?: boolean;
+  configDependency?: "pinned" | "reconcile" | "stored-title";
   pendingDatabaseFacts?: PreparedSessionRowDatabaseFacts;
   retainedDatabaseFacts?: RetainedSessionRowDatabaseFacts;
   missingWorktree?: SessionWorktreeObservation;
@@ -270,7 +270,6 @@ export function invalidateDatabaseFacts(row: Row, retained?: RetainedSessionRowD
 export function create(target: RowTarget, entry?: SessionEntry): Row {
   return {
     ...target,
-    hasConversationRef: parseRawSessionConversationRef(target.key) !== null,
     storedEntry: entry,
     sharingEntry: entry,
     selection: readSessionListSelectionFacts(target.key, entry),
@@ -676,6 +675,20 @@ export function readSessionRowLineage(
         ? previous
         : selection,
   };
+}
+
+export function classifyConfigDependency(row: Row): Row["configDependency"] {
+  const entry = row.storedEntry;
+  if (!entry || resolveSessionPinnedHarnessId(entry)) {
+    return "pinned";
+  }
+  return entry.archivedAt !== undefined &&
+    (entry.label || entry.displayName) &&
+    !entry.parentSessionKey &&
+    !entry.spawnedBy &&
+    !parseRawSessionConversationRef(row.key)
+    ? "stored-title"
+    : "reconcile";
 }
 
 export function hasCurrentUnmaterializedFacts(row: Row) {
