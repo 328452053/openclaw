@@ -388,7 +388,7 @@ export function createSessionRowRefresh(
     return false;
   }
   function rowNeedsDatabaseRead(row: records.Row | undefined, metadataOnly = false) {
-    if (metadataOnly) {
+    if (metadataOnly || row?.entryAcquisitionPending === "config") {
       return (
         row && !row.privateSource && (!row.storedEntry || records.hasPendingSessionRowMetadata(row))
       );
@@ -475,7 +475,7 @@ export function createSessionRowRefresh(
           }
           if (!candidates) {
             if (owner.state().registryPrepared) {
-              const reconcile = metadataOnly && owner.configRefresh();
+              const reconcile = owner.configRefresh();
               if (reconcile) {
                 owner.prepare();
               }
@@ -490,7 +490,7 @@ export function createSessionRowRefresh(
                   inspected = 1;
                   owner.prepare();
                 }
-                if (reconcile && reconcileConfigMetadata(id)) {
+                if (reconcile && metadataOnly && reconcileConfigMetadata(id)) {
                   continue;
                 }
                 const row = owner.rows.get(id);
