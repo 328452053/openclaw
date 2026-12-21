@@ -163,6 +163,7 @@ export async function measureArchiveTitleGateway(params: {
           invalidationMs: sent - start,
           firstMs: reply - sent,
           overlapMs: other?.ms,
+          pageRead: other ? "repeat-offset-3" : "first-offset-3",
           pageMs: paged - pageStart,
           drainMs: end - paged,
           totalMs: end - start,
