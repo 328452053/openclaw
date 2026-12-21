@@ -38,6 +38,7 @@ import { createAgentHarnessPromptToolPolicy } from "../src/agents/harness/prompt
 import { createPreparedAgentHarnessToolSurfaceRuntime } from "../src/agents/harness/tool-surface-runtime.js";
 import { IsolatedCompletionError } from "../src/agents/isolated-completion-error.js";
 import { MemoryScribeWork, wrapReadSourceCapture } from "../src/agents/knowledge-memory-scribe.js";
+import { memoryImportResult } from "../src/agents/knowledge-scribe-scope.js";
 import * as pluginTools from "../src/agents/openclaw-plugin-tools.js";
 import * as toolFactory from "../src/agents/openclaw-tools.js";
 import { holdParticipationTool } from "../src/agents/participation-access-hold.js";
@@ -166,12 +167,16 @@ it("keeps the hook refusal when the initial memory check is blocked", async () =
     "import tool",
   );
   vi.spyOn(check, "execute").mockResolvedValueOnce(buildBlockedToolResult({ reason }));
-  const result = await work.runSelected({
-    tools: [createReadTool(workspace), check],
-    provider: "test",
-    model: "scribe",
-    timeoutMs: 10000,
-  });
+  const onResult = vi.fn();
+  const result = await memoryImportResult.run(onResult, () =>
+    work.runSelected({
+      tools: [createReadTool(workspace), check],
+      provider: "test",
+      model: "scribe",
+      timeoutMs: 10000,
+    }),
+  );
+  expect(onResult).toHaveBeenCalledWith(false, reason);
   expect(result.text).toBe(`Scribe status: failed — ${reason}`);
   expect(readToolExecutionRefusal(result)).toEqual({ kind: "blocked", reason });
 });
@@ -251,7 +256,13 @@ it("continues the selected import after a failed read and model reply, then retr
       timeoutMs: 10000,
     });
   };
-  const firstRun = await run(true);
+  const outcomes: boolean[] = [];
+  const retryableRun = (failRead: boolean) =>
+    memoryImportResult.run(
+      (success) => outcomes.push(success),
+      () => run(failRead),
+    );
+  const firstRun = await retryableRun(true);
   expect(firstRun).toMatchObject({
     text: expect.stringMatching(/needs attention.*Processed 1 file.*2 files/),
     usage: { input: 200, output: 40, total: 240, cost: { total: 0.006 } },
@@ -273,9 +284,10 @@ it("continues the selected import after a failed read and model reply, then retr
     createHash("sha256").update("The label is Birch-42.").digest("hex"),
   );
 
-  expect((await run(false)).text).toMatch(
+  expect((await retryableRun(false)).text).toMatch(
     /done.*Processed 1 file.*Checked 1 file.*Already imported: 1 file/,
   );
+  expect(outcomes).toEqual([false, true]);
   expect(seen.slice(2)).toEqual(notes.slice(0, 2));
 
   for (const title of ["The lab closes on Mondays.", "Visitors must be escorted."]) {

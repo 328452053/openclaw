@@ -311,7 +311,7 @@ export async function runAgentHarnessAttempt(
   assertHarnessModelPolicySupport(harness, params);
   let nativePermissionsConsented = false;
   const runPreparedAttempt = async (
-    prepared: Parameters<typeof runAgentHarnessLifecycleAttempt>[1],
+    admitted: Parameters<typeof runAgentHarnessLifecycleAttempt>[1],
   ) => {
     if (nativeSessionRuntime) {
       await nativeSessionRuntime.assertCurrent();
@@ -321,6 +321,17 @@ export async function runAgentHarnessAttempt(
         model: params.modelId,
       });
     }
+    const work = internalParams.completionCheck?.memoryScribe;
+    const prepared = work
+      ? {
+          ...admitted,
+          toolBindings: {
+            ...admitted.toolBindings,
+            knowledge_memory_import_progress: work.observe,
+            knowledge_memory_import_report: work.formatReport,
+          },
+        }
+      : admitted;
     const operatorAuthority = assertHarnessModelPolicySupport(harness, params);
     const modelExecution =
       selection.builtIn || (nativeOwnsModel && nativeModelPolicySupported)
@@ -367,7 +378,6 @@ export async function runAgentHarnessAttempt(
           }
           if (!selection.builtIn) {
             await scheduledNoticePrompt(internalParams.runId)?.();
-            const work = internalParams.completionCheck?.memoryScribe;
             if (work?.sources) {
               const { runHarnessMemoryImport } = await import("./knowledge-memory-import.js");
               return runHarnessMemoryImport(attempt, work, operatorAuthority);

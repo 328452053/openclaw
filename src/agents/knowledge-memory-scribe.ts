@@ -19,7 +19,11 @@ import {
 } from "./embedded-agent-runner/usage-accumulator.js";
 import { IsolatedCompletionError } from "./isolated-completion-error.js";
 import type { RunIsolatedCompletionParams } from "./isolated-completion-types.js";
-import { isMemoryScribeSelection, type MemoryScribeSource } from "./knowledge-scribe-scope.js";
+import {
+  isMemoryScribeSelection,
+  memoryImportResult,
+  type MemoryScribeSource,
+} from "./knowledge-scribe-scope.js";
 import type { SandboxFsBridge } from "./sandbox/fs-bridge.types.js";
 import type { SandboxContext } from "./sandbox/types.js";
 import type { ReadToolDetails } from "./sessions/tools/tool-contracts.js";
@@ -194,6 +198,7 @@ export class MemoryScribeWork {
         ...(cursor ? { cursor } : {}),
       });
       if (refusal) {
+        memoryImportResult.getStore()?.(false, refusal.reason);
         return markToolExecutionRefused(
           {
             text: `Scribe status: failed — ${refusal.reason}`,
@@ -335,7 +340,9 @@ export class MemoryScribeWork {
       ...usage?.cost,
       status: usage?.cost ? "complete" : "unavailable",
     };
-    return { text: this.report(), usage, transcriptUsage, modelIterations };
+    const outcome = this.outcome();
+    memoryImportResult.getStore()?.(outcome.complete);
+    return { text: outcome.text, usage, transcriptUsage, modelIterations };
   }
 
   observe = async (
@@ -590,6 +597,10 @@ export class MemoryScribeWork {
   };
 
   report(): string {
+    return this.outcome().text;
+  }
+
+  private outcome() {
     const states = [...this.files.values()];
     const processed = states.filter(({ state }) => state === "processed").length;
     const skipped = states.filter(({ state }) => state === "skipped").length;
@@ -640,12 +651,13 @@ export class MemoryScribeWork {
         .join(" ");
     }
     const summary = [counts, issues].filter(Boolean).join(" ");
-    if (issues && this.extraction) {
-      return `Scribe status: failed — ${summary}`;
-    }
-    return issues || unverified > 0
-      ? `Scribe status: needs attention — ${summary} Try again.`
-      : `Scribe status: done — ${summary}`;
+    const complete = !issues && !unverified;
+    const text = complete
+      ? `Scribe status: done — ${summary}`
+      : issues && this.extraction
+        ? `Scribe status: failed — ${summary}`
+        : `Scribe status: needs attention — ${summary} Try again.`;
+    return { complete, text };
   }
 }
 

@@ -543,8 +543,6 @@ export function createKnowledgeMemoryRuntime(stores: Stores): MemoryProviderRunt
                   }
                   return {
                     status,
-                    message:
-                      "Scoped vault validation; keyword index readiness is checked on search.",
                     details: {
                       records: facts.records,
                       issues: facts.issues,
@@ -559,7 +557,6 @@ export function createKnowledgeMemoryRuntime(stores: Stores): MemoryProviderRunt
                     ? { status: "ready" as const, message: "Knowledge vault readiness check." }
                     : {
                         status: "ready" as const,
-                        message: "This agent's store is created on first authorized use.",
                         details: {
                           records: 0,
                           issues: 0,

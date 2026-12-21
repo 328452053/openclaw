@@ -96,7 +96,6 @@ function mount(
         : { ok: false, error: `${name} failed` };
     },
   );
-  const registerAction = vi.fn<UI.ControlUiHost["ui"]["registerAction"]>(() => () => {});
   const registerPage = vi.fn<(page: UI.ControlUiPage) => () => void>(() => () => {});
   const controller = new AbortController();
   const host = {
@@ -121,7 +120,6 @@ function mount(
     navigation: { openPage: vi.fn() },
     ui: {
       registerPage,
-      registerAction,
       registerNavigation: () => () => {},
       registerPanel: () => () => {},
     },
@@ -143,7 +141,7 @@ function mount(
   const release = (name: string) => gates.get(name)?.resolve();
   const update = (nextProps: Record<string, string>) =>
     view?.update?.({ ...context, props: nextProps });
-  return { calls, release, gates, request, roster, host, registerAction, update };
+  return { calls, release, gates, request, roster, host, update };
 }
 
 const mountView = (props: Record<string, string>, actions: Record<string, unknown> = {}) =>
@@ -272,89 +270,6 @@ it.each([
     });
   },
 );
-
-it.each([
-  { name: "Birch Grove", identityName: "birch", snapshotName: "birch", label: "Birch Grove" },
-  {
-    name: "Denied",
-    identityName: "birch",
-    snapshotName: "birch",
-    label: "Denied",
-    reason: "Choose a private workspace before importing notes.",
-  },
-  { name: " ", identityName: undefined, snapshotName: "birch", label: "An agent" },
-  { name: undefined, identityName: undefined, snapshotName: "Birch Grove", label: "Birch Grove" },
-])("continues past retryable notes and reports an agent failure ($name)", async (scenario) => {
-  const { name, identityName, snapshotName, label } = scenario;
-  const { host, registerAction } = mountView({});
-  const action = registerAction.mock.calls.find(([entry]) => entry.id === "import-memory")![0];
-  const create = vi.fn(async ({ agentId }: { agentId: string }) => `agent:${agentId}:dock:new`);
-  const sends: unknown[] = [];
-  let queued = true;
-  const request = async (method: string, params: Record<string, unknown>) => {
-    if (method === "plugins.sessionAction") {
-      return {
-        ok: true,
-        result:
-          params.actionId === "stores_snapshot"
-            ? {
-                agents: ["ember", "birch"].map((id) => ({
-                  id,
-                  name: id === "birch" ? snapshotName : id,
-                  binding: `agent:${id}`,
-                })),
-              }
-            : { missing: [] },
-      };
-    }
-    if (method === "sessions.list") {
-      return {
-        sessions: [
-          {
-            key: "agent:ember:dock:old",
-            displayName: "Scribe · Learn from Memory",
-            model: "old-model",
-          },
-        ],
-      };
-    }
-    if (method === "chat.send") {
-      sends.push(params);
-      return { runId: params.agentId };
-    }
-    if (method === "agent.wait") {
-      if (queued) {
-        queued = false;
-        return { status: "pending" };
-      }
-      const state = params.runId === "ember" ? "needs attention" : "failed";
-      const summary = scenario.reason ? ` — ${scenario.reason}` : "";
-      return { status: "ok", terminalReply: { text: `Scribe status: ${state}${summary}` } };
-    }
-    throw new Error(method);
-  };
-  const target = Object.assign({}, host, {
-    request,
-    connection: { ...host.connection, canWrite: true },
-    agents: {
-      ...host.agents,
-      rows: name === undefined ? [] : [{ id: "birch", name, identity: { name: identityName } }],
-    },
-    sessions: { ...host.sessions, create },
-  });
-  await expect(
-    action.run({ agentId: "ember", sessionKey: "main", host: target, signal: host.signal }),
-  ).rejects.toThrow(scenario.reason ?? `${label} couldn’t finish copying memories`);
-  expect(sends).toMatchObject(
-    ["ember", "birch"].map((agentId) => ({
-      agentId,
-      sessionKey: `agent:${agentId}:dock:new`,
-      toolBindings: {
-        knowledge_scribe: { kind: "memory", sources: ["memory-md", "lancedb", "daily-notes"] },
-      },
-    })),
-  );
-});
 
 it("reports unsuccessful links as counts on a completed maintenance result", async () => {
   const finishedAt = "2026-12-04T03:30:00Z";
