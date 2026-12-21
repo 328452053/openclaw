@@ -570,6 +570,9 @@ export async function resolveTerminalAgentRunFailurePayload(params: {
   run: Parameters<typeof shouldDeliverMissingReplyNotice>[0];
   visibleReplyDelivered: () => Promise<boolean>;
 }): Promise<ReplyPayload | undefined> {
+  if (params.result.meta?.suppressErrorNotice === true) {
+    return undefined;
+  }
   const terminalError = params.result.meta?.error;
   const missingReplyNotice =
     terminalError?.kind === "incomplete_turn" &&
