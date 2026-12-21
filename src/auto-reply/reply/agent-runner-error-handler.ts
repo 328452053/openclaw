@@ -40,7 +40,6 @@ import { measureDiagnosticsTimelineSpan } from "../../infra/diagnostics-timeline
 import { formatErrorMessage } from "../../infra/errors.js";
 import { GatewayDrainingError } from "../../process/command-queue.js";
 import { defaultRuntime } from "../../runtime.js";
-import { isHostGeneratedInputProvenance } from "../../sessions/input-provenance.js";
 import { hasReplyOperationExecutionStarted } from "../../sessions/session-controller.state.js";
 import { resolveProviderFailure } from "../../shared/provider-failure-notice.js";
 import { WorkerNodeLostError } from "../../worker/worker-node-loss.js";
@@ -60,7 +59,7 @@ import {
   buildExternalRunFailureReply,
   isVerboseFailureDetailEnabled,
   markAgentRunFailureReplyPayload,
-  resolveAgentRunFailureText,
+  resolveAgentRunFailure,
   resolveReplyFailureSummary,
 } from "./agent-runner-failure-reply.js";
 import type { AgentFallbackCycleState } from "./agent-runner-fallback-cycle.types.js";
@@ -120,19 +119,15 @@ export async function handleAgentExecutionError(params: {
   resolveVisibleReplyDelivery: () => Promise<boolean>;
   modelPatch: { fail: (error: unknown) => Promise<void> };
 }): Promise<ErrorAction> {
-  const turn = params.turn;
-  const err = params.error;
-  const settlementTrace = {
-    config: params.runtimeConfig,
-    attributes: { runId: params.runId },
-    omitErrorMessage: true,
-  };
-  const failModelPatch = () =>
-    measureDiagnosticsTimelineSpan(
-      "reply.failure_settlement.model_patch",
-      () => params.modelPatch.fail(err),
-      settlementTrace,
-    );
+  const { turn, error: err, runtimeConfig } = params;
+  const { run } = turn.followupRun;
+  const measureSettlement = <T>(step: string, work: () => Promise<T>) =>
+    measureDiagnosticsTimelineSpan(`reply.failure_settlement.${step}`, work, {
+      config: runtimeConfig,
+      attributes: { runId: params.runId },
+      omitErrorMessage: true,
+    });
+  const failModelPatch = () => measureSettlement("model_patch", () => params.modelPatch.fail(err));
   const postCompactionModelFailure =
     params.state.postCompactionModelAttempted && params.state.pendingLifecycleTerminal
       ? true
@@ -143,7 +138,7 @@ export async function handleAgentExecutionError(params: {
       createAgentLifecycleTerminalBackstop({
         runId: params.runId,
         sessionKey: turn.sessionKey,
-        onTerminalEvent: turn.followupRun.run.internalEventExecution?.onTerminalEvent,
+        onTerminalEvent: run.internalEventExecution?.onTerminalEvent,
         startedAt: params.state.turnStartedAtMs,
         getLifecycleGeneration: () => params.state.lifecycleGeneration,
         resolveTerminationFields: (error) =>
@@ -156,7 +151,6 @@ export async function handleAgentExecutionError(params: {
     params.state.pendingLifecycleTerminal = undefined;
     return terminal;
   };
-  const { run } = turn.followupRun;
   const currentExpectation = () =>
     resolveReplyExpectation({
       ...run,
@@ -175,49 +169,38 @@ export async function handleAgentExecutionError(params: {
     },
     terminalMetadata?: { errorObservation: ReturnType<typeof projectChatErrorDetail> },
   ): Promise<Extract<AgentTurnInternalResult, { kind: "final" }>> => {
-    const errorNotice = summaryAsTitle
-      ? payload.text
-      : appendFailoverErrorDetail(payload.text, err);
-    if (!summaryAsTitle) {
-      payload.text = appendAudienceFailureDetail(
-        payload.text,
-        err,
-        turn.sessionCtx,
-        params.runtimeConfig,
-      );
-    }
-    const replyExpectation = currentExpectation();
-    payload.text = resolveAgentRunFailureText({
-      text: payload.text,
-      replyExpectation,
+    const visibleReplyDelivered =
+      isGenericRunnerFailure &&
+      currentExpectation() === "optional" &&
+      (await measureSettlement("visible_reply_delivery", params.resolveVisibleReplyDelivery));
+    const { text, ...notice } = resolveAgentRunFailure({
+      text: summaryAsTitle
+        ? payload.text
+        : appendAudienceFailureDetail(payload.text, err, turn.sessionCtx, runtimeConfig),
+      inputProvenance: run.inputProvenance,
+      replyExpectation: currentExpectation(),
       isGenericRunnerFailure,
-      visibleReplyDelivered:
-        replyExpectation === "optional" && isGenericRunnerFailure
-          ? await measureDiagnosticsTimelineSpan(
-              "reply.failure_settlement.visible_reply_delivery",
-              params.resolveVisibleReplyDelivery,
-              settlementTrace,
-            )
-          : false,
+      visibleReplyDelivered,
     });
     takePendingLifecycleTerminal().emit("error", err, {
-      ...(!isGenericRunnerFailure && {
-        errorNotice,
-        ...(summaryAsTitle ? { summaryAsTitle: true } : {}),
-        ...(summaryAsTitle && isFailoverError(err) && err.providerAuthoredUserMessage
-          ? { providerAuthoredErrorNotice: true }
-          : {}),
-      }),
-      ...(!payload.text &&
-        isGenericRunnerFailure &&
-        isHostGeneratedInputProvenance(run.inputProvenance) && { suppressErrorNotice: true }),
+      ...(isGenericRunnerFailure
+        ? notice
+        : {
+            errorNotice: summaryAsTitle
+              ? payload.text
+              : appendFailoverErrorDetail(payload.text, err),
+            ...(summaryAsTitle ? { summaryAsTitle: true } : {}),
+            ...(summaryAsTitle && isFailoverError(err) && err.providerAuthoredUserMessage
+              ? { providerAuthoredErrorNotice: true }
+              : {}),
+          }),
       ...terminalMetadata,
     });
     turn.replyOperation?.fail("run_failed", err);
     await failModelPatch();
     return {
       kind: "final",
-      payload: markAgentRunFailureReplyPayload(payload),
+      payload: markAgentRunFailureReplyPayload({ ...payload, text }),
       postCompactionModelFailure,
     };
   };

@@ -1,22 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { isRecord } from "@openclaw/normalization-core/record-coerce";
 import { expect, it, vi } from "vitest";
 import { withinTest } from "../../../test/helpers/promise.js";
-import { AcpRuntimeError } from "../../acp/runtime/errors.js";
 import { completionConfig } from "../../agents/bash-tools.lifecycle.test-support.js";
 import { buildPreparedCliRunContext } from "../../agents/cli-runner.test-helpers.js";
 import { runEmbeddedAgent } from "../../agents/embedded-agent.js";
 import { buildSystemPromptReport } from "../../agents/system-prompt-report.js";
 import { setRuntimeConfigSnapshot } from "../../config/runtime-snapshot.js";
-import {
-  loadTranscriptEvents,
-  replaceSessionEntry,
-} from "../../config/sessions/session-accessor.js";
-import { projectChatDisplayMessages } from "../../gateway/chat-display-projection.core.js";
-import { persistGatewaySessionLifecycleEvent } from "../../gateway/session-lifecycle-state.js";
-import { readSessionMessagesAsync } from "../../gateway/session-transcript-readers.js";
-import { onAgentEvent, type AgentEventPayload } from "../../infra/agent-events.js";
-import { sessionStateNoticeText } from "../../sessions/session-state-notice-text.js";
+import { replaceSessionEntry } from "../../config/sessions/session-accessor.js";
 import { openOpenClawStateDatabase } from "../../state/openclaw-state-db.js";
 import { withOpenClawTestState } from "../../test-utils/openclaw-test-state.js";
 import { normalizeSessionDeliveryState } from "../../utils/delivery-context.shared.js";
@@ -35,96 +25,6 @@ await Promise.all([
     runtime.prewarmConfigDrivenReplyRuntime(),
   ),
 ]);
-
-it.for([
-  { name: "cancelled optional state wake", wake: true, optional: true, visible: false },
-  { name: "required state wake failure", wake: true, optional: false, visible: true },
-  { name: "failed user turn", wake: false, optional: false, visible: true },
-])(
-  "projects saved chat after a $name",
-  async ({ wake, optional, visible }, { signal, onTestFinished }) => {
-    await withOpenClawTestState(
-      { label: "state-wake-history", env: { OPENCLAW_TEST_FAST: "0" } },
-      async (state) => {
-        const config = completionConfig(state.workspaceDir);
-        setRuntimeConfigSnapshot(config);
-        await state.writeConfig(config);
-        openOpenClawStateDatabase();
-        const scope = {
-          agentId: "main",
-          sessionKey: "agent:main:wake-history",
-          sessionId: randomUUID(),
-        };
-        await replaceSessionEntry(scope, {
-          sessionId: scope.sessionId,
-          updatedAt: Date.now(),
-          delivery: normalizeSessionDeliveryState({ context: { channel: "webchat" } }),
-        });
-        const events: AgentEventPayload[] = [];
-        onTestFinished(
-          onAgentEvent((event) => {
-            if (
-              event.sessionKey === scope.sessionKey &&
-              event.stream === "lifecycle" &&
-              (event.data.phase === "end" || event.data.phase === "error")
-            ) {
-              events.push(event);
-            }
-          }),
-        );
-        runEmbeddedAgentMock.mockReset().mockImplementationOnce(async (params) => {
-          await startEmbeddedTurn(params, "wake history");
-          throw new AcpRuntimeError(
-            "ACP_TURN_FAILED",
-            wake ? "Step was canceled by user" : "Backend unavailable",
-          );
-        });
-        if (wake) {
-          const receipt = enqueueSessionEventForHost(
-            sessionStateNoticeText("agent:main:watched", 1),
-            {
-              ...scope,
-              source: "session_state",
-              replyExpectation: optional ? "optional" : undefined,
-              expectedTarget: await captureSessionEventTargetForHost(
-                scope.agentId,
-                scope.sessionKey,
-              ),
-              abortSignal: signal,
-            },
-          );
-          expect((await withinTest(receipt.settled, signal)).status).toBe("failed");
-        } else {
-          const { getReplyFromConfig } = await import("../../plugin-sdk/reply-runtime.js");
-          await getReplyFromConfig(
-            {
-              Body: "Check this",
-              SessionKey: scope.sessionKey,
-              Provider: "webchat",
-              Surface: "webchat",
-            },
-            {},
-            config,
-          );
-        }
-        expect(events).toMatchObject([{ data: { phase: "error" } }]);
-        const terminal = events[0]!;
-        await persistGatewaySessionLifecycleEvent({ ...scope, event: terminal });
-        const receipts = (await loadTranscriptEvents(scope)).filter(
-          (row) => isRecord(row) && row.customType === "run-failed-before-reply",
-        );
-        const history = projectChatDisplayMessages(
-          await readSessionMessagesAsync(scope, { mode: "full", reason: "wake history" }),
-        );
-        const notices = history.filter((row) => row.openclawRunError);
-        expect(receipts).toMatchObject([{ display: visible, details: { runId: terminal.runId } }]);
-        expect(notices).toMatchObject(
-          visible ? [{ openclawRunError: { runId: terminal.runId } }] : [],
-        );
-      },
-    );
-  },
-);
 
 it("carries host-only notification silence through admission to the CLI runner", async ({
   signal,

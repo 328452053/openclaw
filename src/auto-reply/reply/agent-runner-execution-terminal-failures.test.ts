@@ -147,37 +147,27 @@ it.each([
   },
 );
 
-it("keeps a generic host failure visible after partial delivery", async () => {
-  state.runEmbeddedAgentMock.mockRejectedValueOnce(new Error("Synthetic runner failure"));
-  const result = await runRawTurn({
-    followupRun: createFollowupRun({
-      inputProvenance: { kind: "inter_session", sourceTool: "subagent_settle" },
-      terminalReplyExpectation: "optional",
-    }),
-    resolveVisibleReplyDelivery: async () => true,
-  });
-  expect(result.outcome).toMatchObject({
-    kind: "rejected",
-    payload: { isError: true, text: GENERIC_RUN_FAILURE_TEXT },
-  });
-  const terminals = terminalEvents(result.runId);
-  expect(terminals).toMatchObject([{ data: { phase: "error" } }]);
-  expect(terminals[0]?.data.suppressErrorNotice).not.toBe(true);
-});
-
-it("keeps a generic non-host failure visible on an optional turn", async () => {
-  state.runEmbeddedAgentMock.mockRejectedValueOnce(new Error("Synthetic runner failure"));
-  const result = await runRawTurn({
-    followupRun: createFollowupRun({ terminalReplyExpectation: "optional" }),
-  });
-  expect(result.outcome).toMatchObject({
-    kind: "rejected",
-    payload: { isError: true, text: "" },
-  });
-  const terminals = terminalEvents(result.runId);
-  expect(terminals).toMatchObject([{ data: { phase: "error" } }]);
-  expect(terminals[0]?.data.suppressErrorNotice).not.toBe(true);
-});
+it.each([
+  ["internal_system", "session_state", false, "", true],
+  ["internal_system", "session_state", true, GENERIC_RUN_FAILURE_TEXT, undefined],
+  ["inter_session", "subagent_settle", false, "", undefined],
+] as const)(
+  "reports an optional %s %s failure (delivered: %s)",
+  async (kind, sourceTool, delivered, text, suppressed) => {
+    state.runEmbeddedAgentMock.mockRejectedValueOnce(new Error("Backend unavailable"));
+    const { runId, outcome } = await runRawTurn({
+      followupRun: createFollowupRun({
+        inputProvenance: { kind, sourceTool },
+        terminalReplyExpectation: "optional",
+      }),
+      resolveVisibleReplyDelivery: async () => delivered,
+    });
+    expect(outcome).toMatchObject({ kind: "rejected", payload: { text, isError: true } });
+    const terminals = terminalEvents(runId);
+    expect(terminals).toMatchObject([{ data: { phase: "error" } }]);
+    expect(terminals[0]?.data.suppressErrorNotice).toBe(suppressed);
+  },
+);
 
 it("records a started harness failure's own explanation in chat history", async () => {
   await withOpenClawTestState({ scenario: "minimal" }, async () => {
