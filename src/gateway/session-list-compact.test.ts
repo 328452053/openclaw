@@ -9,6 +9,7 @@ import {
 } from "../../ui/src/lib/sessions/session-requests.js";
 import { buildSessionsListQuery } from "../../ui/src/pages/sessions/list-query.js";
 import { createTestGatewayClient } from "../../ui/src/test-helpers/gateway-client.js";
+import { notifyPreparedModelRuntimePublication } from "../agents/prepared-model-runtime.publication-events.js";
 import { replaceSessionEntrySync, loadSessionEntry } from "../config/sessions/session-accessor.js";
 import { recordSessionParticipant } from "../config/sessions/session-accessor.sqlite-participants.native.js";
 import {
@@ -362,6 +363,7 @@ it("reports pending work while the loaded catalog refreshes after config invalid
     work.subscribe(collect);
     using cleanup = new DisposableStack();
     cleanup.defer(() => work.unsubscribe(collect));
+    const replacement = createDeferredCore();
     const renewal = createDeferredCore<[]>();
     let refresh = false;
     using projection = await createTestProjection({
@@ -373,12 +375,23 @@ it("reports pending work while the loaded catalog refreshes after config invalid
     await nextTurn();
     refresh = true;
     try {
+      notifyPreparedModelRuntimePublication({
+        phase: "invalidated",
+        replacement: replacement.promise,
+      });
       sessionChanges.emit({ all: true, scope: "config" });
       await projection.ensureMaterialized();
       expect(projection.needsMaterialization).toBe(false);
       sample.publish(undefined);
       expect(events.at(-1)).toMatchObject({ pending: true, dirty: 0 });
+      replacement.resolve();
+      await nextTurn();
+      await projection.ensureMaterialized();
+      expect(projection.needsMaterialization).toBe(false);
+      sample.publish(undefined);
+      expect(events.at(-1)).toMatchObject({ pending: true, dirty: 0 });
     } finally {
+      replacement.resolve();
       renewal.resolve([]);
       await nextTurn();
       await projection.ensureMaterialized();

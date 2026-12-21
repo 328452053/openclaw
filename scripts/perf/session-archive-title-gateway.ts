@@ -22,6 +22,8 @@ export async function measureArchiveTitleGateway(params: {
   let dirty = 0;
   let reads = 0;
   let batches = 0;
+  let sharedRows = 0;
+  let sharedBatches = 0;
   const observe = (event: unknown) => {
     if (isRecord(event)) {
       if (typeof event.pending === "boolean" && typeof event.dirty === "number") {
@@ -31,6 +33,10 @@ export async function measureArchiveTitleGateway(params: {
       if (params.verify && Array.isArray(event.reads)) {
         reads += event.reads.length;
         batches++;
+      }
+      if (params.verify && typeof event.sharedRows === "number") {
+        sharedRows += event.sharedRows;
+        sharedBatches++;
       }
     }
   };
@@ -43,7 +49,13 @@ export async function measureArchiveTitleGateway(params: {
     if (!params.verify) {
       work.unsubscribe(observe);
     }
-    return { pending, dirty, ...(params.verify ? { reads, batches } : {}) };
+    return {
+      pending,
+      dirty,
+      ...(params.verify
+        ? { reads, batches, readsScope: "agent-store", sharedRows, sharedBatches }
+        : {}),
+    };
   };
   const settle = async () => {
     const deadline = performance.now() + 120_000;
@@ -112,6 +124,8 @@ export async function measureArchiveTitleGateway(params: {
       }
       reads = 0;
       batches = 0;
+      sharedRows = 0;
+      sharedBatches = 0;
       const histogram = monitorEventLoopDelay({ resolution: 1 });
       histogram.enable();
       await delay(2);

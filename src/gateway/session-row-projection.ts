@@ -916,7 +916,7 @@ export async function createSessionRowProjection(params: records.ProjectionOptio
     const sample = channel("openclaw.session.projection.sample");
     const report = () =>
       projectionWork.publish({
-        pending: projection.needsMaterialization || catalog.isRefreshing,
+        pending: projection.needsMaterialization || catalog.hasPendingWork,
         dirty: projection.dirtyRowCount,
         invalidations: epoch,
       });

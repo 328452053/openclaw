@@ -1,3 +1,4 @@
+import { channel } from "node:diagnostics_channel";
 import {
   buildAcpDatabaseSessionKey,
   readPublishedAcpSessionRows,
@@ -16,6 +17,8 @@ import {
   type RetainedSessionRowDatabaseFacts,
   type Row,
 } from "./session-row-projection-record.js";
+
+const projectionWork = channel("openclaw.session.projection");
 
 export function prepareSessionRowSharedFacts({
   rows,
@@ -79,6 +82,9 @@ export function prepareSessionRowSharedFacts({
   });
   if (!sharedRows.length) {
     return undefined;
+  }
+  if (projectionWork.hasSubscribers) {
+    projectionWork.publish({ sharedRows: sharedRows.length });
   }
   return {
     assertCurrent: () => shared.admission.assertCurrent(),
