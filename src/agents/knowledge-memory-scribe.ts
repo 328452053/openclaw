@@ -296,11 +296,10 @@ export class MemoryScribeWork {
               continue;
             }
             incomplete ||= result.incomplete;
-            for (const batch of result.batches) {
-              if (pending) {
-                await invoke(progress, { operation: "save", file, result: pending });
-              }
-              pending = batch;
+            const batches = pending ? [pending, ...result.batches] : result.batches;
+            pending = incomplete ? undefined : batches.pop();
+            for (const batch of batches) {
+              await invoke(progress, { operation: "save", file, result: batch });
             }
           }
           if (page.kind === "text") {
@@ -312,14 +311,8 @@ export class MemoryScribeWork {
           const { offset, cursor: next } = page.continuation;
           position = { offset, ...(next !== undefined ? { cursor: next } : {}) };
         }
-        if (incomplete) {
-          if (pending) {
-            await invoke(progress, { operation: "save", file, result: pending });
-          }
-          continue;
-        }
         const readReceipt = this.reads.get(readPath)?.readReceipt;
-        if (readReceipt) {
+        if (readReceipt && !incomplete) {
           await invoke(progress, {
             operation: "complete",
             file,

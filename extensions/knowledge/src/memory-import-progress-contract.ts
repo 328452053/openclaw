@@ -104,13 +104,14 @@ export const memoryNoteExtraction = {
     const passages = new Map<string, MemoryImportLearning>();
     for (const { excerpt, ...item } of value.items) {
       const text = item.text.trim();
-      const evidence =
-        !Object.keys(item.sourceRelativeDates ?? {}).length && containsPassage(source, text)
-          ? text
-          : excerpt.trim();
-      if (!text || !containsPassage(source, evidence)) {
+      const cited = excerpt.trim();
+      if (!text || !containsPassage(source, cited)) {
         continue;
       }
+      const evidence =
+        !Object.keys(item.sourceRelativeDates ?? {}).length && containsPassage(cited, text)
+          ? text
+          : cited;
       const batch: MemoryImportLearning = passages.get(evidence) ?? {
         excerpt: evidence,
         items: [],
