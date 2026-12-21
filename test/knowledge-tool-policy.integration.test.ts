@@ -156,7 +156,20 @@ async function openImport(text: string) {
       knowledge_memory_import_lancedb: { read },
     });
   }
-  return { f, workspace, work, file, checkpoints, key, selectSavedMemories };
+  function runSelected() {
+    const attempt = new MemoryScribeWork(sources);
+    Object.assign(f.context.toolBindings, { knowledge_memory_import_progress: attempt.observe });
+    const read = wrapReadSourceCapture(createReadTool(workspace), workspace, (readPage) =>
+      attempt.observe({ completed: [], readPage }),
+    );
+    return attempt.runSelected({
+      tools: [read, ...f.registeredTools()],
+      provider: "test",
+      model: "scribe",
+      timeoutMs: 10000,
+    });
+  }
+  return { f, workspace, work, file, checkpoints, key, selectSavedMemories, runSelected };
 }
 
 it("keeps the hook refusal when the initial memory check is blocked", async () => {
@@ -305,6 +318,40 @@ it("continues the selected import after a failed read and model reply, then retr
   expect((await f.ui("grep", { query: "Juniper", kind: "claim" })).hits).toHaveLength(1);
 });
 
+it("keeps verified facts and retries a passage with a rejected identifier", async () => {
+  const alice = "Alice lives in Spain.";
+  const kits = "The assigned kits are Birch-42 and Cedar-17.";
+  const { f, runSelected, checkpoints, key, file } = await openImport(`${alice}\n${kits}`);
+  const isolated = await import("../src/agents/isolated-completion.js");
+  const complete = vi.spyOn(isolated, "runIsolatedCompletion");
+  onTestFinished(() => complete.mockRestore());
+  const run = (kitClaim: string) => {
+    complete.mockResolvedValueOnce({
+      text: JSON.stringify({
+        items: [
+          { kind: "fact", text: alice, excerpt: alice },
+          { kind: "fact", text: kitClaim, excerpt: kits },
+        ],
+      }),
+      provider: "test",
+      model: "scribe",
+      owner: { kind: "harness", id: "openclaw" },
+    });
+    return runSelected();
+  };
+  const claims = async (query: string) => (await f.ui("grep", { query, kind: "claim" })).hits;
+  const first = await run("The assigned kit is Birch-43.");
+  expect(await claims("Alice")).toHaveLength(1);
+  expect(await claims("Birch")).toHaveLength(0);
+  expect(await checkpoints.lookup(key)).toBeUndefined();
+  expect(first.text).toContain("needs attention");
+
+  expect((await run(kits)).text).toContain("Scribe status: done");
+  expect(await checkpoints.lookup(key)).toBe(file.sha256);
+  expect(await claims("Alice")).toHaveLength(1);
+  expect((await claims("Birch"))[0].record.title).toBe(kits);
+});
+
 it.each([false, true])(
   "publishes all 25 facts from one passage and never checkpoints a truncated result (truncated=%s)",
   async (truncated) => {
@@ -313,10 +360,7 @@ it.each([false, true])(
       (_, i) => `Station S${i} opens at ${i + 1} minutes past noon.`,
     );
     const excerpt = stations.join(" ");
-    const { f, workspace, work, checkpoints, key, file } = await openImport(excerpt);
-    const read = wrapReadSourceCapture(createReadTool(workspace), workspace, (readPage) =>
-      work.observe({ completed: [], readPage }),
-    );
+    const { f, runSelected, checkpoints, key, file } = await openImport(excerpt);
     const isolated = await import("../src/agents/isolated-completion.js");
     const complete = vi
       .spyOn(isolated, "runIsolatedCompletion")
@@ -339,12 +383,7 @@ it.each([false, true])(
         };
       });
     onTestFinished(() => complete.mockRestore());
-    const result = await work.runSelected({
-      tools: [read, ...f.registeredTools()],
-      provider: "test",
-      model: "scribe",
-      timeoutMs: 10000,
-    });
+    const result = await runSelected();
     const { hits } = await f.ui("grep", { query: "Station", kind: "claim", limit: 50 });
     if (truncated) {
       expect(await checkpoints.lookup(key)).toBeUndefined();

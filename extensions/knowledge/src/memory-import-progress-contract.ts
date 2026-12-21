@@ -119,6 +119,7 @@ export const memoryNoteExtraction = {
       passages.set(evidence, batch);
     }
     const verified: MemoryImportLearning[] = [];
+    let incomplete = passages.size === 0;
     for (const { excerpt, items } of passages.values()) {
       const supported = new Set(identifiers(excerpt));
       const valid = items.filter((item) => identifiers(item.text).every((id) => supported.has(id)));
@@ -131,16 +132,15 @@ export const memoryNoteExtraction = {
           ?.segment === excerpt
       ) {
         verified.push({ excerpt, items: [{ kind: "fact", ...valid[0], text: excerpt }] });
+      } else if (!valid.length) {
+        incomplete = true;
       } else {
         for (let i = 0; i < valid.length; i += REMEMBER_ITEMS_MAX) {
           verified.push({ excerpt, items: valid.slice(i, i + REMEMBER_ITEMS_MAX) });
         }
       }
     }
-    if (!verified.length) {
-      throw new Error("Couldn’t verify the source of the suggested facts.");
-    }
-    return verified;
+    return { batches: verified, incomplete };
   },
 };
 const file = Type.Object(

@@ -38,7 +38,9 @@ type NoteExtraction = {
   readResult: (
     value: unknown,
     source: string,
-  ) => { noDurableFacts: string } | { excerpt: string; items: unknown[] }[];
+  ) =>
+    | { noDurableFacts: string }
+    | { batches: { excerpt: string; items: unknown[] }[]; incomplete: boolean };
   maxBytes: number;
   defaultPrompt: string;
 };
@@ -237,6 +239,7 @@ export class MemoryScribeWork {
       try {
         let position: Record<string, unknown> = {};
         let pending: Record<string, unknown> | undefined;
+        let incomplete = false;
         let review: Record<string, unknown> = { noDurableFacts: "Empty note." };
         for (;;) {
           const { details: page } = await invoke(read, { path: readPath, ...position });
@@ -288,11 +291,12 @@ export class MemoryScribeWork {
               throw new Error("The model stopped before it finished reading the passage.");
             }
             const result = extraction.readResult(JSON.parse(reply.text), excerpt);
-            if (!Array.isArray(result)) {
+            if ("noDurableFacts" in result) {
               review = result;
               continue;
             }
-            for (const batch of result) {
+            incomplete ||= result.incomplete;
+            for (const batch of result.batches) {
               if (pending) {
                 await invoke(progress, { operation: "save", file, result: pending });
               }
@@ -307,6 +311,12 @@ export class MemoryScribeWork {
           }
           const { offset, cursor: next } = page.continuation;
           position = { offset, ...(next !== undefined ? { cursor: next } : {}) };
+        }
+        if (incomplete) {
+          if (pending) {
+            await invoke(progress, { operation: "save", file, result: pending });
+          }
+          continue;
         }
         const readReceipt = this.reads.get(readPath)?.readReceipt;
         if (readReceipt) {
