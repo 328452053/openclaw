@@ -1526,7 +1526,7 @@ try {
   const result = {
     mode: values.mode,
     archiveSamples,
-    searchQuery: values["search-query"],
+    searchQuery: values["list-shape"] === "archive-title" ? archiveQuery : values["search-query"],
     searchConcurrency,
     searchPhases,
     measuredSearchPhases,

@@ -85,7 +85,10 @@ export function createSessionRowProjectionCatalog(params: {
       return !lifecycle.signal.aborted && pending !== undefined;
     },
     get hasPendingWork() {
-      return !lifecycle.signal.aborted && (pending !== undefined || replacement !== undefined);
+      return (
+        !lifecycle.signal.aborted &&
+        (catalogDirty || pending !== undefined || replacement !== undefined)
+      );
     },
     get needsInitialRead() {
       return catalogDirty && modelCatalog === undefined;
