@@ -870,7 +870,7 @@ export async function listProjectedSessions(params: {
     Boolean(search) && !params.acceptsSerializedJson && sessionToolListPages.has(opts);
   const archiveTitles =
     Boolean(search) &&
-    projection.largeConfigInvalidation &&
+    projection.configRefresh &&
     opts.archived === true &&
     opts.searchTitlesOnly === true &&
     opts.hasBoard === undefined &&
@@ -954,7 +954,7 @@ export async function listProjectedSessions(params: {
                   ? filters.profileIndex?.activityFacetRevision
                   : undefined,
                 prepared.readPartitions !== undefined &&
-                  (!opts.search || (archiveTitles && projection.largeConfigInvalidation)),
+                  (!opts.search || (archiveTitles && projection.configRefresh)),
               )
             : select();
         return {

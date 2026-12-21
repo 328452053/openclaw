@@ -18,6 +18,7 @@ import { resolveProjectedAgentRunModel } from "../infra/agent-run-registry.js";
 import type { PluginStateReadDependency } from "../plugin-state/plugin-state-publication.js";
 import { isIncognitoSessionKey } from "../routing/session-key.js";
 import { resolveSessionPinnedHarnessId } from "../sessions/agent-harness-session-key.js";
+import { parseRawSessionConversationRef } from "../sessions/session-key-utils.js";
 import type { OpenClawAgentDatabaseIdentity } from "../state/openclaw-agent-db-identity.js";
 import type { SessionRepositoryWorkspaceRecord } from "../state/session-repository-workspaces.types.js";
 import type { readSessionRowFacts } from "./server-methods/session-placement-read-projection.js";
@@ -92,6 +93,7 @@ export type Row = Pick<GatewaySessionRow, "hasMessages"> & {
   storeTarget: SessionStoreTarget;
   storedEntry?: SessionEntry;
   entryAcquisitionPending?: true | "config";
+  readonly hasConversationRef?: boolean;
   pendingDatabaseFacts?: PreparedSessionRowDatabaseFacts;
   retainedDatabaseFacts?: RetainedSessionRowDatabaseFacts;
   missingWorktree?: SessionWorktreeObservation;
@@ -268,6 +270,7 @@ export function invalidateDatabaseFacts(row: Row, retained?: RetainedSessionRowD
 export function create(target: RowTarget, entry?: SessionEntry): Row {
   return {
     ...target,
+    hasConversationRef: parseRawSessionConversationRef(target.key) !== null,
     storedEntry: entry,
     sharingEntry: entry,
     selection: readSessionListSelectionFacts(target.key, entry),
@@ -675,21 +678,15 @@ export function readSessionRowLineage(
   };
 }
 
-export function refreshIndependentSessionRow(row: Row, context: SessionListRowContext) {
-  if (
-    row.entryAcquisitionPending !== "config" ||
-    !row.entry ||
-    row.entry !== row.storedEntry ||
-    row.entry.parentSessionKey ||
-    row.entry.spawnedBy ||
-    row.parents.size ||
-    context.subagentRunsByChildSessionKey.has(row.key) ||
-    resolveSessionParentSessionKey(row.key)
-  ) {
-    return false;
-  }
-  row.entryAcquisitionPending = undefined;
-  return true;
+export function hasCurrentUnmaterializedFacts(row: Row) {
+  return (
+    !row.materialized &&
+    (row.entry?.archivedAt !== undefined
+      ? row.preparedAcpMeta !== undefined &&
+        row.preparedRuntimeOwnership !== undefined &&
+        row.hasBoard !== undefined
+      : isPreparedSessionRowDatabaseFacts(row.retainedDatabaseFacts))
+  );
 }
 
 export function acquireSessionRowEntry(params: {

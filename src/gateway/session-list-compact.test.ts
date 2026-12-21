@@ -152,7 +152,7 @@ it("reads only the visible archive title page after a config refresh", async () 
       limit: 3,
     } as const;
     sessionChanges.emit({ all: true, scope: "config" });
-    expect(projection.largeConfigInvalidation).toBe(true);
+    expect(projection.configRefresh).toBe(true);
     expect(
       await listSessions({ context, client, request: { ...request, search: "absent" } }),
     ).toMatchObject({ sessions: [], totalCount: 0, people: [], owners: [] });
@@ -204,7 +204,7 @@ it("reads only the visible archive title page after a config refresh", async () 
     ).toHaveLength(0);
     await projection.ensureMaterialized();
     expect(projection.dirtyRowCount).toBe(0);
-    expect(projection.largeConfigInvalidation).toBe(true);
+    expect(projection.configRefresh).toBe(true);
     const later = await listSessions({
       context,
       client,
@@ -275,7 +275,7 @@ it("rechecks membership and order for a narrow archive query after the projectio
         },
       });
     sessionChanges.emit({ all: true, scope: "config" });
-    expect(projection.largeConfigInvalidation).toBe(true);
+    expect(projection.configRefresh).toBe(true);
     expect(await list(0)).toMatchObject({
       totalCount: 2,
       sessions: [{ key: targets[0]!.sessionKey }],
@@ -351,7 +351,7 @@ it.each(["ordinary list", "catalog publication", "second config publication"])(
 );
 
 it.each([200, 511, 512, 513])(
-  "uses the one-batch path or large-invalidation path for %i affected rows",
+  "skips unrelated reads and dirty work for %i independent archives but honors forced refresh",
   async (count) => {
     await withOpenClawTestState({ scenario: "minimal" }, async () => {
       seedUnrelatedArchives(count, "boundary");
@@ -364,7 +364,7 @@ it.each([200, 511, 512, 513])(
         return database.readRowFacts(input);
       });
       sessionChanges.emit({ all: true, scope: "config" });
-      expect(projection.largeConfigInvalidation).toBe(count > 512);
+      const queued = projection.dirtyRowCount;
       const result = await listProjectedSessions({
         projection,
         opts: {
@@ -376,22 +376,33 @@ it.each([200, 511, 512, 513])(
       });
       expect(result.sessions).toEqual([]);
       expect(result.totalCount).toBe(0);
-      if (count > 512) {
-        expect(reads).toEqual([]);
-      } else {
-        expect(reads).toHaveLength(count);
-        expect(new Set(reads).size).toBe(count);
-      }
       await projection.ensureMaterialized();
+      expect(reads).toHaveLength(0);
+      expect(queued).toBe(0);
       expect(projection.dirtyRowCount).toBe(0);
-      expect(projection.largeConfigInvalidation).toBe(count > 512);
-      if (count > 512) {
-        sessionChanges.emit({ all: true, scope: "config", factsInvalidated: true });
-        expect(projection.largeConfigInvalidation).toBe(false);
-        await projection.ensureMaterialized();
-        expect(new Set(reads).size).toBe(count);
-        expect(projection.dirtyRowCount).toBe(0);
-      }
+      const target = { agentId: "main", sessionKey: "agent:main:boundary-0" };
+      replaceSessionEntrySync(target, {
+        ...loadSessionEntry(target)!,
+        label: "New title",
+        updatedAt: 2,
+      });
+      sessionChanges.emit({ all: true, scope: "config" });
+      const changed = await listProjectedSessions({
+        projection,
+        opts: { archived: true, searchTitlesOnly: true, search: "new title", limit: 3 },
+      });
+      expect(changed.sessions.map((row) => row.key)).toEqual([target.sessionKey]);
+      await projection.ensureMaterialized();
+      expect(reads.every((key) => key === target.sessionKey)).toBe(true);
+      reads.length = 0;
+      sessionChanges.emit({ all: true, scope: "config", factsInvalidated: true });
+      await projection.ensureMaterialized();
+      expect(new Set(reads).size).toBe(count);
+      expect(projection.dirtyRowCount).toBe(0);
+      reads.length = 0;
+      sessionChanges.emit({ all: true, scope: "config" });
+      await projection.ensureMaterialized();
+      expect(reads).toHaveLength(0);
     });
   },
 );
@@ -451,7 +462,7 @@ it("rechecks archive visibility and cancellation after a title page read", async
     });
     const refresh = () => sessionChanges.emit({ all: true, scope: "config" });
     refresh();
-    expect(projection.largeConfigInvalidation).toBe(true);
+    expect(projection.configRefresh).toBe(true);
     interrupt = () => {
       current = rolePolicyConfig();
       current.gateway!.roles!.definitions!.view = current.gateway!.roles!.definitions!.none!;

@@ -10,7 +10,6 @@ import {
   type readPreparedSessionEntryChange,
 } from "../config/sessions/session-accessor.sqlite-entry-cache-publication.js";
 import { hasSameSessionRowFactsOwner } from "../config/sessions/session-row-facts-owner.js";
-import { MAX_SESSION_ROW_FACTS_KEYS } from "../config/sessions/session-transcript-worker.types.js";
 import { isIncognitoSessionKey } from "../routing/session-key.js";
 import {
   isSessionStoreTopologyChange,
@@ -85,7 +84,7 @@ export async function createSessionRowProjection(params: records.ProjectionOptio
   const rowFacts = rowMembership.createSessionRowFactsReadiness(rows, () => projection);
   let topologyDirty = true,
     disposed = false;
-  let largeConfigInvalidation = false;
+  let configRefresh = false;
   const isReady = () => !disposed && !topologyDirty;
   const restoredRuns = rowIdentities.createRestoredCompletionIndex(isReady);
   const registryRead = rowScope.createSessionRowRegistryRead({
@@ -371,9 +370,9 @@ export async function createSessionRowProjection(params: records.ProjectionOptio
     );
     const broad = "all" in change;
     if (broad && change.scope === "config") {
-      largeConfigInvalidation = !change.factsInvalidated && rows.size > MAX_SESSION_ROW_FACTS_KEYS;
+      configRefresh = !change.factsInvalidated;
     } else if (broad && change.factsInvalidated) {
-      largeConfigInvalidation = false;
+      configRefresh = false;
     }
     if (change !== original) {
       membership.invalidate(change);
@@ -422,11 +421,7 @@ export async function createSessionRowProjection(params: records.ProjectionOptio
       if (!presentationOnly && (!catalogOnly || !params.getModelCatalog)) {
         archive.invalidateRows(
           change,
-          largeConfigInvalidation && change.scope === "config"
-            ? "config-cohort"
-            : typeof change.scope === "string"
-              ? rows.values()
-              : matching(change.scope),
+          typeof change.scope === "string" ? rows.values() : matching(change.scope),
         );
       }
     } else if (!change.factsInvalidated && (change.scope === "automation" || presentationOnly)) {
@@ -549,8 +544,7 @@ export async function createSessionRowProjection(params: records.ProjectionOptio
     placementFacts,
     membership,
     metadataReady: () => Boolean(inOwnerContext(() => metadata.readPrepared(epoch))),
-    largeConfigInvalidation: () => largeConfigInvalidation,
-    refreshIndependent: (row) => records.refreshIndependentSessionRow(row, metadata.current),
+    configRefresh: () => configRefresh,
     prepare: () => {
       metadata.prepare(epoch, cfg, matching, put, referenced);
       return cfg;
@@ -847,8 +841,8 @@ export async function createSessionRowProjection(params: records.ProjectionOptio
     get dirtyRowCount() {
       return dirty.size;
     },
-    get largeConfigInvalidation() {
-      return largeConfigInvalidation;
+    get configRefresh() {
+      return configRefresh;
     },
     get needsMaterialization() {
       return needsMaterialization();

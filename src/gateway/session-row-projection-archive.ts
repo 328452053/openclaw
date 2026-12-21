@@ -166,7 +166,7 @@ export function createSessionRowProjectionArchive(params: {
     },
     invalidateRows(
       change: Extract<SessionRowChange, { all: true }> & { runtimeOwnershipChanged?: true },
-      candidates: Iterable<records.Row> | "config-cohort",
+      candidates: Iterable<records.Row>,
     ) {
       const catalogOnly = change.scope === "catalog" && !change.factsInvalidated;
       function invalidate(row: records.Row) {
@@ -214,7 +214,7 @@ export function createSessionRowProjectionArchive(params: {
         }
         params.dirty.add(records.identity(row));
       }
-      if (candidates === "config-cohort") {
+      if (change.scope === "config" && !change.factsInvalidated) {
         params.rows.forEach((row, id) => {
           if (
             !row.storedEntry ||
@@ -231,6 +231,19 @@ export function createSessionRowProjectionArchive(params: {
           const current =
             row.entry?.archivedAt !== undefined && row.materialized ? demote(row) : row;
           current.databaseFactsRevision++;
+          if (
+            !current.entryAcquisitionPending &&
+            current.entry?.archivedAt !== undefined &&
+            (current.entry.label || current.entry.displayName) &&
+            current.entry === current.storedEntry &&
+            !current.entry.parentSessionKey &&
+            !current.entry.spawnedBy &&
+            current.parents.size === 0 &&
+            current.hasConversationRef === false &&
+            records.hasCurrentUnmaterializedFacts(current)
+          ) {
+            return;
+          }
           current.entryAcquisitionPending = "config";
           params.dirty.add(id);
         });

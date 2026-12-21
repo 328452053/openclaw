@@ -55,8 +55,7 @@ export function createSessionRowRefresh(
       ) => boolean;
     };
     metadataReady: () => boolean;
-    largeConfigInvalidation: () => boolean;
-    refreshIndependent: (row: records.Row) => boolean;
+    configRefresh: () => boolean;
   },
 ) {
   const materializer = createSessionRowMaterializer({
@@ -271,7 +270,7 @@ export function createSessionRowRefresh(
         cfg: owner.state().cfg,
         env: owner.env,
         transcript: options.materialize !== false,
-        reusePreparedArchiveAcp: owner.largeConfigInvalidation(),
+        reusePreparedArchiveAcp: owner.configRefresh(),
       },
       {
         refreshPending: options.materialize === false ? () => false : materializer.refreshPending,
@@ -331,7 +330,7 @@ export function createSessionRowRefresh(
   }
   async function prepareTopology() {
     await owner.topology();
-    if (owner.largeConfigInvalidation() && owner.dirty.size > MAX_SESSION_ROW_FACTS_KEYS) {
+    if (owner.configRefresh() && owner.rows.size > MAX_SESSION_ROW_FACTS_KEYS) {
       await yieldSessionListWork();
     }
   }
@@ -345,16 +344,8 @@ export function createSessionRowRefresh(
     ) {
       return false;
     }
-    const current = owner.refreshIndependent(row) ? row : owner.acquireEntry(row, row.storedEntry);
-    if (
-      current &&
-      !current.materialized &&
-      (isCold(current)
-        ? current.preparedAcpMeta !== undefined &&
-          current.preparedRuntimeOwnership !== undefined &&
-          current.hasBoard !== undefined
-        : records.isPreparedSessionRowDatabaseFacts(current.retainedDatabaseFacts))
-    ) {
+    const current = owner.acquireEntry(row, row.storedEntry);
+    if (current && records.hasCurrentUnmaterializedFacts(current)) {
       owner.dirty.delete(id);
     }
     return true;
@@ -484,7 +475,7 @@ export function createSessionRowRefresh(
           }
           if (!candidates) {
             if (owner.state().registryPrepared) {
-              const reconcile = metadataOnly && owner.largeConfigInvalidation();
+              const reconcile = metadataOnly && owner.configRefresh();
               if (reconcile) {
                 owner.prepare();
               }
@@ -611,7 +602,7 @@ export function createSessionRowRefresh(
     }
     const selected = new Set<string>();
     const held = new Set<Promise<void>>();
-    const reconcile = owner.largeConfigInvalidation();
+    const reconcile = owner.configRefresh();
     if (reconcile) {
       owner.prepare();
     }
