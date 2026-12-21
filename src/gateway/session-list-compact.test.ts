@@ -466,6 +466,47 @@ it.each(["absent", "investigation"])(
   },
 );
 
+it("does not prepare excluded pinned archives for an ordinary active list", async () => {
+  await withOpenClawTestState({ scenario: "minimal" }, async () => {
+    const pinnedKey = "agent:main:harness:row-native:excluded";
+    replaceSessionEntrySync(
+      { agentId: "main", sessionKey: pinnedKey },
+      {
+        sessionId: "excluded",
+        label: "Archived pinned session",
+        updatedAt: 1,
+        archivedAt: 1,
+        modelSelectionLocked: true,
+        agentHarnessId: "row-native",
+      },
+    );
+    const activeKey = "agent:main:active";
+    replaceSessionEntrySync(
+      { agentId: "main", sessionKey: activeKey },
+      { sessionId: "active", label: "Active session", updatedAt: 2 },
+    );
+    using projection = await createTestProjection({ cfg: {}, modelCatalog: [] });
+    await projection.ensureMaterialized();
+    const reads: string[] = [];
+    watchRowFacts((database) => (input) => {
+      reads.push(...input.sessionKeys);
+      return database.readRowFacts(input);
+    });
+    const ownership = vi.spyOn(runtimeOwnership, "readSessionRuntimeOwnershipAsync");
+    await projection.withSelectionPreparation(async () => {
+      sessionChanges.emit({ all: true, scope: "config" });
+      const result = await listProjectedSessions({ projection, opts: { archived: false } });
+      expect(result.sessions.map((row) => row.key)).toEqual([activeKey]);
+      expect(result.totalCount).toBe(1);
+      expect(reads).not.toContain(pinnedKey);
+      expect(ownership).not.toHaveBeenCalled();
+    });
+    await projection.ensureMaterialized();
+    expect(reads).toContain(pinnedKey);
+    expect(projection.dirtyRowCount).toBe(0);
+  });
+});
+
 it("reports pending work while the loaded catalog refreshes after config invalidation", async () => {
   await withOpenClawTestState({ scenario: "minimal" }, async () => {
     const work = channel("openclaw.session.projection");

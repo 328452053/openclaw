@@ -371,7 +371,10 @@ export function createSessionRowRefresh(
       return (
         owner.membership.needsPreparationFor(exactRows, (row) =>
           row?.privateSource ? undefined : row,
-        ) || exactRows.some((row) => rowNeedsDatabaseRead(row, metadataOnly))
+        ) ||
+        exactRows.some((row) =>
+          rowNeedsDatabaseRead(row, metadataOnly, options.prepareArchivedFacts),
+        )
       );
     }
     const { keys } = options;
@@ -381,20 +384,24 @@ export function createSessionRowRefresh(
       return true;
     }
     for (const id of selectionDirtyIds(scope, candidateIds)) {
-      if (rowNeedsDatabaseRead(owner.rows.get(id), metadataOnly)) {
+      if (rowNeedsDatabaseRead(owner.rows.get(id), metadataOnly, options.prepareArchivedFacts)) {
         return true;
       }
     }
     return false;
   }
-  function rowNeedsDatabaseRead(row: records.Row | undefined, metadataOnly = false) {
+  function rowNeedsDatabaseRead(
+    row: records.Row | undefined,
+    metadataOnly = false,
+    prepareArchivedFacts = false,
+  ) {
     if (metadataOnly || row?.entryAcquisitionPending === "config") {
       return (
         row &&
         !row.privateSource &&
         (!row.storedEntry ||
           records.hasPendingSessionRowMetadata(row) ||
-          (owner.configRefresh() &&
+          (prepareArchivedFacts &&
             row.entry?.archivedAt !== undefined &&
             (row.preparedAcpMeta === undefined ||
               row.preparedRuntimeOwnership === undefined ||
@@ -447,9 +454,10 @@ export function createSessionRowRefresh(
     const exactIds = exactRows?.flatMap((row) => (row ? [records.identity(row)] : []));
     const candidateIds = keys ? () => logicalIds(keys) : exactIds && (() => exactIds);
     const mode = metadataOnly ? (includeCatalog ? "metadata-catalog" : "metadata") : "full";
+    const preparationMode = options.prepareArchivedFacts ? `${mode}-archive` : mode;
     const preparationKey = options.scope
-      ? JSON.stringify([mode, options.scope.agentId, options.scope.configuredAgentsOnly])
-      : mode;
+      ? JSON.stringify([preparationMode, options.scope.agentId, options.scope.configuredAgentsOnly])
+      : preparationMode;
     const selectionPending = !candidateIds && selectionPreparations.get(preparationKey);
     if (selectionPending) {
       return selectionPending;
@@ -526,7 +534,10 @@ export function createSessionRowRefresh(
           const selected = new Set<string>();
           for (let next = candidates.next(); !next.done; next = candidates.next()) {
             const id = next.value;
-            if (attempted.has(id) || !rowNeedsDatabaseRead(owner.rows.get(id), metadataOnly)) {
+            if (
+              attempted.has(id) ||
+              !rowNeedsDatabaseRead(owner.rows.get(id), metadataOnly, options.prepareArchivedFacts)
+            ) {
               continue;
             }
             const pending = bulkReads.get(id) ?? exactReads.get(id)?.completion.promise;

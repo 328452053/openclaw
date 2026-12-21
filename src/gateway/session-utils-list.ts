@@ -878,6 +878,7 @@ export async function listProjectedSessions(params: {
   const metadataOnly = archiveTitles || (!search && opts.hasBoard === undefined);
   const selectionPreparation = {
     metadataOnly,
+    prepareArchivedFacts: archiveTitles,
     includeCatalog: true,
     scope:
       metadataOnly &&
