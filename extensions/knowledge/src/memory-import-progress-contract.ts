@@ -136,6 +136,10 @@ export const memoryNoteExtraction = {
       } else if (!valid.length) {
         incomplete = true;
       } else {
+        if (valid.length < items.length && supported.size > 1) {
+          const retained = new Set(valid.flatMap((item) => identifiers(item.text)));
+          incomplete ||= retained.size < supported.size;
+        }
         for (let i = 0; i < valid.length; i += REMEMBER_ITEMS_MAX) {
           verified.push({ excerpt, items: valid.slice(i, i + REMEMBER_ITEMS_MAX) });
         }

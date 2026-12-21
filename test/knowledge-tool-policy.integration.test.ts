@@ -318,9 +318,11 @@ it("continues the selected import after a failed read and model reply, then retr
   expect((await f.ui("grep", { query: "Juniper", kind: "claim" })).hits).toHaveLength(1);
 });
 
-it.each([false, true])(
-  "keeps verified facts and retries a rejected identifier (later chunk fails: %s)",
-  async (failTail) => {
+it.each(["separate passages", "old assignment", "later chunk fails", "shared passage"])(
+  "keeps verified facts and retries a rejected identifier (%s)",
+  async (scenario) => {
+    const failTail = scenario === "later chunk fails";
+    const shared = scenario === "shared passage";
     const alice = "Alice lives in Spain.";
     const kits = "The assigned kits are Birch-42 and Cedar-17.";
     const note = `Old assignment: Birch-43.\n${alice}\n${kits}`;
@@ -337,6 +339,9 @@ it.each([false, true])(
           { kind: "fact", text: alice, excerpt: alice },
           { kind: "fact", text: kitClaim, excerpt: kits },
         ];
+        if (shared) {
+          items.push({ kind: "fact", text: "Cedar-17 is assigned.", excerpt: kits });
+        }
         return {
           text: JSON.stringify(tail ? { noDurableFacts: "Separator." } : { items }),
           ...(tail && kitClaim !== kits ? { truncated: true as const } : {}),
@@ -348,16 +353,19 @@ it.each([false, true])(
       return runSelected();
     };
     const claims = async (query: string) => (await f.ui("grep", { query, kind: "claim" })).hits;
-    const first = await run(failTail ? "The assigned kit is Birch-43." : "Birch-43");
+    const first = await run(scenario === "old assignment" ? "Birch-43" : "Birch-43 is assigned.");
     expect(await claims("Alice")).toHaveLength(1);
     expect(await claims("Birch")).toHaveLength(0);
+    expect(await claims("Cedar")).toHaveLength(shared ? 1 : 0);
     expect(await checkpoints.lookup(key)).toBeUndefined();
     expect(first.text).toContain("needs attention");
 
-    expect((await run(kits)).text).toContain("Scribe status: done");
+    const corrected = shared ? "Birch-42 is assigned." : kits;
+    expect((await run(corrected)).text).toContain("Scribe status: done");
     expect(await checkpoints.lookup(key)).toBe(file.sha256);
     expect(await claims("Alice")).toHaveLength(1);
-    expect((await claims("Birch"))[0].record.title).toBe(kits);
+    expect((await claims("Birch"))[0].record.title).toBe(corrected);
+    expect(await claims("Cedar")).toHaveLength(1);
   },
 );
 
