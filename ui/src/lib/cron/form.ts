@@ -79,6 +79,16 @@ export function invalidateStaleDeliveryRoute(
     deliveryIdentityChanged && patch.deliveryThreadId === undefined
       ? { ...patch, deliveryThreadId: undefined }
       : patch;
+  if (
+    patch.deliveryMode !== undefined &&
+    (patch.deliveryMode === "webhook") !== (current.deliveryMode === "webhook")
+  ) {
+    resolved = {
+      ...resolved,
+      deliveryTo: patch.deliveryTo ?? current.inactiveDeliveryTo ?? "",
+      inactiveDeliveryTo: current.deliveryTo,
+    };
+  }
   if (editing && (patch.deliveryChannel || patch.failureAlertChannel)) {
     const next = { ...current, ...patch };
     if (next.deliveryChannel !== "last" && next.deliveryChannel !== current.deliveryChannel) {
@@ -326,6 +336,7 @@ export function jobToForm(job: CronJob, prev: CronFormState): CronFormState {
     deliveryMode: hasCanonicalCronDeliveryMode(job.delivery) ? (job.delivery?.mode ?? "none") : "",
     deliveryChannel: job.delivery?.channel ?? CRON_CHANNEL_LAST,
     deliveryTo: job.delivery?.to ?? "",
+    inactiveDeliveryTo: undefined,
     deliveryAccountId: job.delivery?.accountId ?? "",
     deliveryBestEffort: job.delivery?.bestEffort ?? false,
     deliveryThreadId: job.delivery?.threadId,

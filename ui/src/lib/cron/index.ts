@@ -266,6 +266,7 @@ function cronSettingsUnchanged(form: CronFormState, job: CronJob) {
       key === "ownerProfileId" ||
       key === "enabled" ||
       key === "originalScheduleAt" ||
+      key === "inactiveDeliveryTo" ||
       value === Reflect.get(initial, key),
   );
 }

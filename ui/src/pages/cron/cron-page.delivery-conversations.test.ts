@@ -137,6 +137,55 @@ it("keeps account and topic routing operator-authored without rediscovering cach
   expect(page.cron.cronForm).toMatchObject(workRoute);
 });
 
+it("keeps a chat recipient separate from a webhook draft when switching delivery modes", async () => {
+  const request = cronRpc({
+    "conversations.list": () => directoryResult(),
+    "cron.update": () => {
+      throw new Error("Stop at the update boundary");
+    },
+  });
+  const { page } = await mountPage(request);
+  page.selectJob(
+    digestJob("daily", {
+      delivery: { mode: "announce", channel: "telegram", to: "-100123456789" },
+    }),
+  );
+  page.patchForm({ deliveryTo: "-100987654321" });
+  page.patchForm({ deliveryMode: "webhook" });
+  expect(page.cron.cronForm.deliveryTo).toBe("");
+  page.patchForm({ deliveryTo: "https://example.test/inventory" });
+  page.patchForm({ deliveryMode: "none" });
+  page.patchForm({ deliveryMode: "webhook" });
+  expect(page.cron.cronForm.deliveryTo).toBe("https://example.test/inventory");
+  page.patchForm({ deliveryMode: "announce" });
+  page.submitForm();
+  await waitForCronPage(() =>
+    expect(request).toHaveBeenCalledWith(
+      "cron.update",
+      expect.objectContaining({
+        id: "daily",
+        patch: expect.objectContaining({
+          delivery: expect.objectContaining({ mode: "announce", to: "-100987654321" }),
+        }),
+      }),
+    ),
+  );
+});
+
+it("does not carry a saved webhook into chat or reuse its draft on another job", async () => {
+  const { page } = await mountPage(cronRpc({}));
+  page.selectJob(
+    digestJob("daily", {
+      delivery: { mode: "webhook", to: "https://example.test/inventory" },
+    }),
+  );
+  page.patchForm({ deliveryMode: "announce" });
+  expect(page.cron.cronForm.deliveryTo).toBe("");
+  page.selectJob(digestJob("weekly"));
+  page.patchForm({ deliveryMode: "webhook" });
+  expect(page.cron.cronForm.deliveryTo).toBe("");
+});
+
 it("restores saved recipient suggestions when canceling an edit with a directory read pending", async () => {
   const pending = pendingDirectory();
   const request = directoryRequest((params) =>
