@@ -63,15 +63,19 @@ function pressTab(element: HTMLElement, tab: string, key = "Enter") {
 
 it("hands off one switch request and leaves the saved choice alone when Settings closes", async () => {
   const requests: unknown[] = [];
-  let blocked = true;
+  const pendingWrites = deferred<void>();
   const { context, element, refresh } = buildPage({
     configObject: {},
+    waitForPendingWrites: () => pendingWrites.promise,
     routeData: memoryTabRoute("overview"),
     selectedAgentId: "main",
     catalog: [engine("memory-core", true), { ...engine("knowledge", false), origin: "bundled" }],
     settingsRequest: async (method, params) => {
       requests.push([method, params]);
-      return { blocked: blocked ? "sessions" : null };
+      if (requests.length === 2) {
+        throw new Error("Settings changed");
+      }
+      return { blocked: requests.length === 1 ? "sessions" : null };
     },
   });
   Object.assign(context.runtimeConfig, { canPatch: true });
@@ -81,9 +85,17 @@ it("hands off one switch request and leaves the saved choice alone when Settings
   const button = () => element.querySelector<HTMLButtonElement>(".settings-row button")!;
   await waitText(element, "Switch to Knowledge");
   button().click();
+  await waitText(element, "Switching to Knowledge");
+  expect.soft(element.textContent).not.toContain("You can close this page");
+  pendingWrites.resolve();
   await waitText(element, "Keep Memory Core to search past conversations");
   expect(button()).toBeNull();
-  blocked = false;
+  context.runtimeConfig.state.configSnapshot = configSnapshot({}, "stale-settings");
+  element.configObject = {};
+  await waitText(element, "Switch to Knowledge");
+  button().click();
+  await waitText(element, "Couldn’t confirm the switch");
+  expect(button().textContent).toContain("Try again");
   context.runtimeConfig.state.configSnapshot = configSnapshot({}, "new-settings");
   element.configObject = {};
   await waitText(element, "Switch to Knowledge");
@@ -100,6 +112,7 @@ it("hands off one switch request and leaves the saved choice alone when Settings
   await waitForSolid(() => expect(element.isConnected).toBe(false));
   expect(requests).toEqual([
     ["memory.knowledgeImport.start", { baseHash: "hash-1" }],
+    ["memory.knowledgeImport.start", { baseHash: "stale-settings" }],
     ["memory.knowledgeImport.start", { baseHash: "new-settings" }],
     ["memory.knowledgeImport.start", { baseHash: "later-settings" }],
   ]);

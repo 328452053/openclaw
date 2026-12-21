@@ -68,6 +68,9 @@ function mount(
       await gates.get(name)?.promise;
       gates.delete(name);
       if (method !== "plugins.sessionAction") {
+        if (method === "knowledge.memoryImport.status") {
+          return actionAnswers[method] ?? {};
+        }
         if (method === "sessions.create") {
           return { key: "agent:main:dock:review" };
         }
@@ -110,7 +113,7 @@ function mount(
     redact: (text: string) => text,
     request,
     onEvent: () => () => {},
-    subscribe: () => () => {},
+    subscribe: vi.fn<UI.ControlUiHost["subscribe"]>(() => () => {}),
     sessions: {
       get rows() {
         return roster();
@@ -154,6 +157,28 @@ const tab = (name: string) =>
   )!;
 const shows = (text: string) =>
   vi.waitFor(() => expect($(".knowledge-content")!.textContent).toContain(text));
+
+it("uses the same agent names for import failures as the Knowledge page", async () => {
+  const { host } = mount(
+    [],
+    [],
+    {},
+    {
+      admin: true,
+      actions: {
+        "knowledge.memoryImport.status": { agents: [{ id: "main", status: "failed" }] },
+      },
+    },
+  );
+  Object.assign(host.agents, { rows: [{ id: "main", name: "main" }] });
+  const failure = () => $(".knowledge-memory-import")?.textContent;
+  await vi.waitFor(() => expect(failure()).toContain("main couldn’t copy all memories."));
+  Object.assign(host.agents, { rows: [{ id: "main", name: "Ember" }] });
+  for (const [notify] of vi.mocked(host.subscribe).mock.calls) {
+    notify();
+  }
+  await vi.waitFor(() => expect(failure()).toContain("Ember couldn’t copy all memories."));
+});
 
 it("schedules only weekly consolidation for a new writable store without running it at setup", async () => {
   const { request, calls } = mount(

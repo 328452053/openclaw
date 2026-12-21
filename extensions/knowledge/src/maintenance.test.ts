@@ -141,6 +141,12 @@ it.each([false, true])(
       await request("status");
       expect(respond).toHaveBeenCalledWith(true, { agents: [], unavailable: true });
       expect(scheduler.jobs.size).toBe(0);
+      const plugins = host.host.config.plugins;
+      Object.assign(plugins, { slots: { memory: "knowledge" } });
+      Object.assign(plugins.entries, { "memory-core": { enabled: false } });
+      plugins.entries.knowledge.config.memoryImportId = id;
+      await expect(request("switchBack")).rejects.toThrow("Enable Memory Core");
+      expect(host.writes).toHaveLength(0);
       await request("retry");
     }
     await scheduler.fire("knowledge-memory-import");

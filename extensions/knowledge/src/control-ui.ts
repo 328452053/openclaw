@@ -46,10 +46,28 @@ export default defineControlUiPlugin({
     });
     function mountImport(container: HTMLElement) {
       const card = el("section", undefined, "knowledge-memory-import");
+      const switchBackError = el("div", t("knowledge.scribes.switchBackFailed"));
       card.setAttribute("role", "status");
       card.hidden = true;
       container.append(card);
       let revision = 0;
+      let rows: { agent: ImportAgent; element: HTMLElement; name?: string }[] = [];
+      function renderNames() {
+        if (!rows.length || card.hidden) {
+          return;
+        }
+        const roster = host.agents.rows;
+        for (const row of rows) {
+          const { id, status, refusal } = row.agent;
+          const name = agentDisplayName(id, roster) ?? id;
+          if (name !== row.name) {
+            row.name = name;
+            row.element.textContent =
+              t(`knowledge.scribes.importStatus.${status}`, { agent: name }) +
+              (refusal ? ` ${host.redact(refusal)}` : "");
+          }
+        }
+      }
       async function refresh(action: "status" | "retry" | "switchBack" = "status") {
         const request = ++revision;
         if (!host.connection.canAdmin || !host.connection.connected) {
@@ -69,20 +87,12 @@ export default defineControlUiPlugin({
           if (unavailable) {
             card.append(el("div", t("knowledge.scribes.checkImport")));
           }
-          for (const [index, { id, status, refusal }] of agents.entries()) {
-            const row = host.agents.rows.find((item) => item.id === id);
-            const name = [row?.identity?.name?.trim(), row?.name?.trim()].find(
-              (label) => label && label !== id,
-            );
-            card.append(
-              el(
-                "div",
-                t(`knowledge.scribes.importStatus.${status}`, {
-                  agent: name ?? t("knowledge.scribes.unnamedAgent", { number: String(index + 1) }),
-                }) + (refusal ? ` ${host.redact(refusal)}` : ""),
-              ),
-            );
-          }
+          rows = agents.map((agent) => {
+            const element = el("div");
+            card.append(element);
+            return { agent, element };
+          });
+          renderNames();
           if (
             unavailable ||
             (agents.some((row) => row.status === "failed") &&
@@ -101,6 +111,11 @@ export default defineControlUiPlugin({
           }
         } catch {
           if (request === revision && !host.signal.aborted) {
+            if (action === "switchBack") {
+              card.append(switchBackError);
+              return;
+            }
+            rows = [];
             card.hidden = false;
             card.replaceChildren(
               el("span", t("knowledge.scribes.checkImport")),
@@ -109,11 +124,13 @@ export default defineControlUiPlugin({
           }
         }
       }
+      const unsubscribe = host.subscribe(renderNames);
       const unwatch = host.onEvent("plugin.knowledge.memory_import", () => void refresh());
       void refresh();
       return {
         dispose() {
           revision++;
+          unsubscribe();
           unwatch();
           card.remove();
         },

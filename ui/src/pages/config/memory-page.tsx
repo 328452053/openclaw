@@ -161,14 +161,12 @@ export function MemorySettingsPage(props: MemorySettingsPageProps) {
 
   const [upgradeNotice, setUpgradeNotice] = createSignal<{
     message: string;
-    snapshotHash?: string;
-    saved?: boolean;
+    snapshotHash: string | null | undefined;
+    kind: "saved" | "blocked" | "failed";
   }>();
   const upgradeError = createMemo(() => {
     const notice = upgradeNotice();
-    return notice?.snapshotHash && notice.snapshotHash !== runtime.read().state.configSnapshot?.hash
-      ? undefined
-      : notice;
+    return notice?.snapshotHash === runtime.read().state.configSnapshot?.hash ? notice : undefined;
   });
   const [switching, setSwitching] = createSignal(false);
   let upgrade: CatalogConnection | undefined;
@@ -523,9 +521,10 @@ export function MemorySettingsPage(props: MemorySettingsPageProps) {
   const offer = createMemo(() => {
     const id = agentId();
     const snapshot = gateway.read().snapshot;
+    const notice = upgradeError();
     return (
       id &&
-      !upgradeError()?.snapshotHash &&
+      (!notice || notice.kind === "failed") &&
       readGatewayOperatorAccess(snapshot).canAdmin &&
       application.runtimeConfig.canPatch &&
       canSwitchToKnowledge(props.configObject, id, catalogSource.read().value)
@@ -537,19 +536,16 @@ export function MemorySettingsPage(props: MemorySettingsPageProps) {
     if (!error) {
       return t("memoryPage.upgrade.title");
     }
-    if (error.saved) {
+    if (error.kind === "saved") {
       return t("memoryPage.upgrade.check");
     }
-    if (error.snapshotHash) {
+    if (error.kind === "blocked") {
       return t("memoryPage.upgrade.blocked");
     }
     return t(offer() ? "memoryPage.upgrade.unsuccessful" : "memoryPage.upgrade.check");
   }
 
   function upgradeDescription() {
-    if (switching()) {
-      return t("memoryPage.upgrade.pending");
-    }
     const error = upgradeError();
     if (error) {
       return error.message;
@@ -583,27 +579,28 @@ export function MemorySettingsPage(props: MemorySettingsPageProps) {
     upgrade = connection;
     setSwitching(true);
     setUpgradeNotice(undefined);
+    let snapshotHash = application.runtimeConfig.state.configSnapshot?.hash;
     try {
       const { value, refreshError } = await runPluginConfigMutation(
         application.runtimeConfig,
         connection.client,
         async (client) => {
           const snapshot = application.runtimeConfig.state.configSnapshot;
+          snapshotHash = snapshot?.hash;
           const config = resolveEditableSnapshotConfig(snapshot);
           if (!config || !snapshot?.hash || !canSwitchToKnowledge(config, id, catalogState.value)) {
             throw new Error(t("memoryPage.upgrade.failed"));
           }
-          const { blocked } = await client.request<{
+          return client.request<{
             blocked: "restart" | "notes" | "sessions" | null;
           }>("memory.knowledgeImport.start", { baseHash: snapshot.hash });
-          return { blocked, snapshotHash: snapshot.hash };
         },
         { canDispatch: () => upgrade === connection && canDispatchPluginMutation(connection) },
       );
       if (upgrade === connection && (value.blocked || refreshError)) {
         setUpgradeNotice({
-          snapshotHash: value.snapshotHash,
-          saved: !value.blocked,
+          snapshotHash,
+          kind: value.blocked ? "blocked" : "saved",
           message: value.blocked
             ? t(`memoryPage.upgrade.${value.blocked}`)
             : t("memoryPage.upgrade.refresh"),
@@ -611,7 +608,7 @@ export function MemorySettingsPage(props: MemorySettingsPageProps) {
       }
     } catch {
       if (upgrade === connection) {
-        setUpgradeNotice({ message: t("memoryPage.upgrade.failed") });
+        setUpgradeNotice({ snapshotHash, kind: "failed", message: t("memoryPage.upgrade.failed") });
       }
     } finally {
       if (upgrade === connection) {

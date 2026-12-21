@@ -1,3 +1,4 @@
+import { resolveEffectiveEnableState } from "openclaw/plugin-sdk/plugin-config-runtime";
 import type {
   OpenClawPluginApi,
   OpenClawPluginServiceContextV2,
@@ -197,6 +198,15 @@ export function registerMemorySwitch(api: OpenClawPluginApi, stores: Stores) {
             throw new Error("The memory settings changed.");
           }
           plugins.slots.memory = "memory-core";
+          const core = resolveEffectiveEnableState({
+            id: "memory-core",
+            origin: "bundled",
+            rootConfig: config,
+            channelIds: [],
+          });
+          if (!core.enabled) {
+            throw new Error("Enable Memory Core before switching back.");
+          }
           delete settings.memoryImportId;
         },
       });

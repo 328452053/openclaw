@@ -200,7 +200,6 @@ export default {
     sessionNotCreated: "Couldn’t confirm that the scribe’s session was created.",
     scheduleRequired: "An ongoing scribe needs a schedule.",
     importTitle: "Memory import",
-    unnamedAgent: "Agent {number}",
     importStatus: {
       pending: "{agent} is waiting to start.",
       importing: "{agent} is copying memories.",
@@ -209,6 +208,8 @@ export default {
     },
     retryImport: "Retry",
     switchBack: "Switch back to Memory Core",
+    switchBackFailed:
+      "Couldn’t confirm the switch. Check that Memory Core is enabled, then try again.",
     checkImport: "Couldn’t confirm the import status.",
     refreshImport: "Check again",
     missingTools:
