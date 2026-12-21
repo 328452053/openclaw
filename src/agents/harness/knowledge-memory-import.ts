@@ -1,6 +1,10 @@
+import { resolveSessionStorePathCore } from "../../config/sessions/paths.js";
+import { composeSessionSourceAssertion } from "../../config/sessions/session-source-authority.js";
 import type { AssistantBeforeMessageWrite } from "../../config/sessions/transcript-assistant-message.js";
+import { acquireTranscriptLease } from "../../config/sessions/transcript-lease.js";
 import { appendExactAssistantMessageToSessionTranscript } from "../../config/sessions/transcript.js";
 import { getGlobalHookRunner } from "../../plugins/hook-runner-global.js";
+import { chatRef } from "../../sessions/chat-ref.js";
 import type { AdmittedRunOperatorAuthority } from "../admitted-run-context.js";
 import { prepareAgentRunTerminalReply } from "../agent-run-terminal-reply.js";
 import { buildEmbeddedAgentHookContext } from "../embedded-agent-runner/run/agent-hook-context.js";
@@ -142,22 +146,29 @@ export async function runHarnessMemoryImport(
       manager.flushPendingPersistence();
     });
   } else {
-    const saved = await appendExactAssistantMessageToSessionTranscript({
-      agentId: params.agentId,
-      sessionKey: params.sessionKey,
-      expectedSessionId: params.sessionId,
-      storePath: params.sessionTarget?.storePath,
-      config: params.config,
-      runId: params.runId,
-      idempotencyKey,
-      assertCurrent: host.assertActive,
-      beforeMessageWrite,
-      message: assistant,
-    });
-    if (!saved.ok) {
-      throw new Error(reportFailure);
+    const { agentId, sessionKey } = params;
+    const storePath =
+      params.sessionTarget?.storePath ??
+      resolveSessionStorePathCore(params.config?.session?.store, { agentId });
+    const chat = chatRef({ agentId, sessionKey, storePath });
+    const lease = await acquireTranscriptLease(chat, params);
+    try {
+      const saved = await appendExactAssistantMessageToSessionTranscript({
+        ...chat,
+        config: params.config,
+        runId: params.runId,
+        idempotencyKey,
+        assertCurrent: composeSessionSourceAssertion([host.assertActive, lease.assertCurrent]),
+        beforeMessageWrite,
+        message: assistant,
+      });
+      if (!saved.ok) {
+        throw new Error(reportFailure);
+      }
+      terminalAnchor = saved.anchor;
+    } finally {
+      lease.release();
     }
-    terminalAnchor = saved.anchor;
   }
   return {
     terminal: { kind: "ok" },

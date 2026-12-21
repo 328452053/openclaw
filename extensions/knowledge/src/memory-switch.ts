@@ -93,7 +93,6 @@ export function registerMemorySwitch(api: OpenClawPluginApi, stores: Stores) {
             deliver: false,
             allowModelOverride: false,
             abortSignal: signal,
-            senderIsOwner: true,
             toolBindings: {
               knowledge_memory_import_progress: {
                 selection: { kind: "memory", sources: options.sources },

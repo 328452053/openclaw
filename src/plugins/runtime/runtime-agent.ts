@@ -81,14 +81,12 @@ const loadToolAvailabilityRuntime = createLazyRuntimeModule(
   () => import("../../agents/tool-availability-explanation.js"),
 );
 const loadAgentCommandRuntime = createLazyRuntimeModule(async () => {
-  const [command, identity, readIngressSenderAdmission] = await Promise.all([
+  const [command, identity, admission] = await Promise.all([
     import("../../agents/agent-command.js"),
     import("../../agents/agent-command-execution-identity.js"),
-    import("../../gateway/operator-admission.js").then(
-      (admission) => admission.readIngressSenderAdmission,
-    ),
+    import("../../gateway/operator-admission.js"),
   ]);
-  return { command, identity, readIngressSenderAdmission };
+  return { command, identity, admission };
 });
 
 function getSessionEntry(params: RuntimeSessionStoreReadParams): SessionEntry | undefined {
@@ -329,7 +327,7 @@ export function createRuntimeAgent(
   defineCachedValue(agentRuntime, "runCommandFromIngress", () =>
     createLazyRuntimeMethod(
       loadAgentCommandRuntime,
-      ({ command, identity, readIngressSenderAdmission }) =>
+      ({ command, identity, admission }) =>
         async (
           opts: Parameters<PluginRuntime["agent"]["runCommandFromIngress"]>[0],
           runtime: Parameters<PluginRuntime["agent"]["runCommandFromIngress"]>[1],
@@ -343,7 +341,6 @@ export function createRuntimeAgent(
             (pluginId !== "knowledge" ||
               pluginOrigin !== "bundled" ||
               channelTurn ||
-              opts.senderIsOwner !== true ||
               opts.deliver !== false ||
               !opts.agentId ||
               opts.sessionKey ||
@@ -387,11 +384,13 @@ export function createRuntimeAgent(
                     ...read?.command,
                     toolPolicyCeilingOrigin,
                     senderIsOwner: cfg
-                      ? readIngressSenderAdmission(cfg, {
+                      ? admission.readIngressSenderAdmission(cfg, {
                           ...opts,
                           senderId: opts.runContext?.senderId,
                         }).grant.owner
-                      : opts.senderIsOwner === true,
+                      : memoryImport
+                        ? admission.LOCAL_HOST.grant.owner
+                        : opts.senderIsOwner === true,
                     ...(memoryImport
                       ? {
                           sessionId: randomUUID(),

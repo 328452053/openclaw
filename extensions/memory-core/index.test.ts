@@ -15,7 +15,8 @@ import * as intents from "./src/standing-intents.js";
 const closeAllMemorySearchManagersMock = vi.hoisted(() => vi.fn(async () => {}));
 const getMemorySearchManagerMock = vi.hoisted(() => vi.fn(async () => ({ manager: null })));
 const readForWrite = vi.hoisted(() => vi.fn());
-vi.mock("openclaw/plugin-sdk/config-mutation", () => ({
+vi.mock("openclaw/plugin-sdk/config-mutation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("openclaw/plugin-sdk/config-mutation")>()),
   readConfigFileSnapshotForWrite: readForWrite,
 }));
 const authorizeSearchHitsMock = vi.hoisted(() => vi.fn(async ({ hits }) => hits));

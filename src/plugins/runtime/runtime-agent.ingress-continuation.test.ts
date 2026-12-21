@@ -39,7 +39,6 @@ describe("plugin runtime ingress admission", () => {
             agentId: "main",
             sessionKey,
             deliver: false,
-            senderIsOwner: true,
             allowModelOverride: false,
             message: "Import notes",
             toolBindings: {
@@ -63,7 +62,11 @@ describe("plugin runtime ingress admission", () => {
     );
     await run("knowledge");
     expect(agentCommandFromGatewayIngress).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ operatorDirectRoot: true, sessionId: expect.any(String) }),
+      expect.objectContaining({
+        operatorDirectRoot: true,
+        senderIsOwner: true,
+        sessionId: expect.any(String),
+      }),
       expect.anything(),
       undefined,
     );
