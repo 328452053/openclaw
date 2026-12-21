@@ -370,14 +370,14 @@ export function renderBrowse(
     () => {
       s.offset = previousOffset ?? 0;
       s.browseBack = s.browseBack.filter((seen) => seen < s.offset);
-      void load();
+      void load("page");
     },
   );
   previous.disabled = !s.offset;
   const next = button(t("knowledge.common.next"), () => {
     s.browseBack = [...s.browseBack.filter((seen) => seen < s.offset), s.offset];
     s.offset = result.nextOffset!;
-    void load();
+    void load("page");
   });
   next.disabled = result.nextOffset === null;
   pages.append(previous, next);

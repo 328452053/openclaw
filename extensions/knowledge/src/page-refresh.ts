@@ -221,7 +221,7 @@ export async function refreshScope(ui: Page, replaceLocation = true) {
         !s.loadingGeneration &&
         s.displayView === viewKey()
       ) {
-        await load(true);
+        await load("background");
         return;
       }
       if (s.loadingGeneration || unchanged) {
@@ -261,7 +261,7 @@ export async function refreshScope(ui: Page, replaceLocation = true) {
         updates.hidden = false;
         return;
       }
-      if (await load(s.viewReady && s.displayView === viewKey())) {
+      if (await load(s.viewReady && s.displayView === viewKey() ? "background" : undefined)) {
         s.snapshot = report.snapshot;
       }
     };
