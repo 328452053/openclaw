@@ -1,3 +1,5 @@
+import { channel } from "node:diagnostics_channel";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { Value } from "typebox/value";
 import { afterEach, expect, it, vi } from "vitest";
 import { SessionsListParamsSchema } from "../../packages/gateway-protocol/src/schema/sessions-list.js";
@@ -16,6 +18,7 @@ import {
 import { SESSION_TOTAL_TOKENS_VERSION } from "../config/sessions/types.js";
 import { sessionChanges } from "../sessions/session-row-changes.js";
 import { AsyncWorkScope } from "../shared/async-work-scope.js";
+import { createDeferredCore } from "../shared/deferred.js";
 import { sessionToolListPages } from "../shared/session-tool-list-page.js";
 import * as stateReads from "../state/openclaw-state-db-readonly.js";
 import { prepareUserProfileCatalog } from "../state/user-profile-list.js";
@@ -349,6 +352,41 @@ it.each(["ordinary list", "catalog publication", "second config publication"])(
     });
   },
 );
+
+it("reports pending work while the loaded catalog refreshes after config invalidation", async () => {
+  await withOpenClawTestState({ scenario: "minimal" }, async () => {
+    const work = channel("openclaw.session.projection");
+    const sample = channel("openclaw.session.projection.sample");
+    const events: unknown[] = [];
+    const collect = (event: unknown) => events.push(event);
+    work.subscribe(collect);
+    using cleanup = new DisposableStack();
+    cleanup.defer(() => work.unsubscribe(collect));
+    const renewal = createDeferredCore<[]>();
+    let refresh = false;
+    using projection = await createTestProjection({
+      cfg: {},
+      modelCatalog: [],
+      getModelCatalog: async () => (refresh ? renewal.promise : []),
+    });
+    await projection.ensureMaterialized();
+    await nextTurn();
+    refresh = true;
+    try {
+      sessionChanges.emit({ all: true, scope: "config" });
+      await projection.ensureMaterialized();
+      expect(projection.needsMaterialization).toBe(false);
+      sample.publish(undefined);
+      expect(events.at(-1)).toMatchObject({ pending: true, dirty: 0 });
+    } finally {
+      renewal.resolve([]);
+      await nextTurn();
+      await projection.ensureMaterialized();
+    }
+    sample.publish(undefined);
+    expect(events.at(-1)).toMatchObject({ pending: false, dirty: 0 });
+  });
+});
 
 it.each([200, 511, 512, 513])(
   "skips unrelated reads and dirty work for %i independent archives but honors forced refresh",
