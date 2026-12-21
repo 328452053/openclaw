@@ -409,6 +409,63 @@ it.each(["active", "pinned archive"])(
   },
 );
 
+it.each(["absent", "investigation"])(
+  "settles off-page pinned archives for the %s title query",
+  async (search) => {
+    await withOpenClawTestState({ scenario: "minimal" }, async () => {
+      seedUnrelatedArchives(200, "settlement");
+      const pinnedKey = "agent:main:harness:row-native:off-page";
+      replaceSessionEntrySync(
+        { agentId: "main", sessionKey: pinnedKey },
+        {
+          sessionId: "off-page",
+          label: "Pinned unrelated",
+          updatedAt: 1,
+          archivedAt: 1,
+          modelSelectionLocked: true,
+          agentHarnessId: "row-native",
+        },
+      );
+      const visibleKey = "agent:main:visible-investigation";
+      replaceSessionEntrySync(
+        { agentId: "main", sessionKey: visibleKey },
+        {
+          sessionId: "visible-investigation",
+          label: "Visible investigation",
+          updatedAt: 2,
+          archivedAt: 1,
+        },
+      );
+      using projection = await createTestProjection({ cfg: {}, modelCatalog: [] });
+      await projection.ensureMaterialized();
+      const reads: string[] = [];
+      watchRowFacts((database) => (input) => {
+        reads.push(...input.sessionKeys);
+        return database.readRowFacts(input);
+      });
+      const ownership = vi.spyOn(runtimeOwnership, "readSessionRuntimeOwnershipAsync");
+      await projection.withSelectionPreparation(async () => {
+        sessionChanges.emit({ all: true, scope: "config" });
+        const result = await listProjectedSessions({
+          projection,
+          opts: { archived: true, searchTitlesOnly: true, search, limit: 1 },
+        });
+        expect(result.sessions.map((row) => row.key)).toEqual(
+          search === "absent" ? [] : [visibleKey],
+        );
+        expect(result.totalCount).toBe(search === "absent" ? 0 : 1);
+        expect(ownership).toHaveBeenCalledWith(expect.objectContaining({ sessionKey: pinnedKey }));
+        expect(reads).toContain(pinnedKey);
+        expect(reads.some((key) => key.startsWith("agent:main:settlement-"))).toBe(false);
+        expect(projection.dirtyRowCount).toBe(0);
+      });
+      const completed = reads.length;
+      await projection.ensureMaterialized();
+      expect(reads).toHaveLength(completed);
+    });
+  },
+);
+
 it("reports pending work while the loaded catalog refreshes after config invalidation", async () => {
   await withOpenClawTestState({ scenario: "minimal" }, async () => {
     const work = channel("openclaw.session.projection");

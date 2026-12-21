@@ -390,7 +390,15 @@ export function createSessionRowRefresh(
   function rowNeedsDatabaseRead(row: records.Row | undefined, metadataOnly = false) {
     if (metadataOnly || row?.entryAcquisitionPending === "config") {
       return (
-        row && !row.privateSource && (!row.storedEntry || records.hasPendingSessionRowMetadata(row))
+        row &&
+        !row.privateSource &&
+        (!row.storedEntry ||
+          records.hasPendingSessionRowMetadata(row) ||
+          (owner.configRefresh() &&
+            row.entry?.archivedAt !== undefined &&
+            (row.preparedAcpMeta === undefined ||
+              row.preparedRuntimeOwnership === undefined ||
+              row.hasBoard === undefined)))
       );
     }
     const facts = row?.retainedDatabaseFacts;
