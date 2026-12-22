@@ -20,7 +20,7 @@ import {
 } from "./notification-authority.js";
 import { prepareDeviceTokenBindingLookup } from "./openclaw-id/device-token-binding.js";
 import {
-  admitRecordedOpenClawIdGrantPrincipal,
+  admitRecordedOpenClawIdPrincipal,
   openclawIdSubjectRolePolicy,
   prepareOpenClawIdTunnelPrincipalLookup,
   type OpenClawIdTunnelPrincipal,
@@ -72,7 +72,7 @@ export function currentPushDevice(
   let principal: OpenClawIdTunnelPrincipal | undefined;
   let tokenScopes: readonly string[] | undefined;
   if (binding.openclawIdPrincipal) {
-    principal = admitRecordedOpenClawIdGrantPrincipal(binding.openclawIdPrincipal);
+    principal = admitRecordedOpenClawIdPrincipal(binding.openclawIdPrincipal) ?? undefined;
     if (!principal) {
       return undefined;
     }
